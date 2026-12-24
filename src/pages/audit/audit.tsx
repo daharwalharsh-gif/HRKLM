@@ -140,7 +140,7 @@ export function AuditPage() {
       />
 
       <Section contentClassName="p-0">
-        <div className="grid grid-cols-1 gap-3 border-b p-4 sm:grid-cols-2 lg:grid-cols-6">
+        <div className="grid grid-cols-1 gap-3 border-b p-4 sm:grid-cols-2 lg:grid-cols-6 [&>*]:min-w-0">
           <Field label="From">
             <Input type="date" value={from} onChange={(e) => (setFrom(e.target.value), setPage(0))} />
           </Field>
@@ -158,7 +158,9 @@ export function AuditPage() {
           </Field>
           <Field label="Employee">
             <div className="flex gap-2">
-              <EmployeePicker value={employeeId} onChange={(v) => (setEmployeeId(v), setPage(0))} placeholder="Any employee" />
+              <div className="min-w-0 flex-1">
+                <EmployeePicker value={employeeId} onChange={(v) => (setEmployeeId(v), setPage(0))} placeholder="Any employee" />
+              </div>
               <Button variant="ghost" size="icon" onClick={reset} aria-label="Reset filters" title="Reset filters">
                 <RotateCcw />
               </Button>

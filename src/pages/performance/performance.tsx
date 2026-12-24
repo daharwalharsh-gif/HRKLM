@@ -217,7 +217,7 @@ function PerformanceAdmin() {
         />
       </div>
 
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_280px]">
+      <div className="grid gap-5 2xl:grid-cols-[minmax(0,1fr)_280px]">
         <Card className="gap-0 overflow-hidden py-0 shadow-xs">
           <div className="flex flex-col gap-2 border-b p-3 lg:flex-row lg:items-center">
             <SearchInput value={search} onChange={setSearch} placeholder="Search employee…" className="lg:w-60" />

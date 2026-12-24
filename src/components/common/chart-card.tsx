@@ -14,6 +14,8 @@ export function ChartCard({
   children,
   actions,
   className,
+  fill,
+  dense,
 }: {
   title: ReactNode;
   description?: ReactNode;
@@ -21,6 +23,9 @@ export function ChartCard({
   children: ReactNode;
   actions?: ReactNode;
   className?: string;
+  /** Fill the grid cell's height (one-screen dashboards); the chart uses h-full. */
+  fill?: boolean;
+  dense?: boolean;
 }) {
   const [asTable, setAsTable] = useState(false);
   return (
@@ -28,6 +33,8 @@ export function ChartCard({
       title={title}
       description={description}
       className={className}
+      fill={fill}
+      dense={dense}
       actions={
         <>
           {actions}
@@ -38,7 +45,7 @@ export function ChartCard({
       }
     >
       {asTable ? (
-        <div className="scrollbar-thin max-h-[280px] overflow-auto">
+        <div className={fill ? "scrollbar-thin h-full overflow-auto" : "scrollbar-thin max-h-[280px] overflow-auto"}>
           <table className="w-full text-sm">
             <thead className="sticky top-0 bg-card">
               <tr>

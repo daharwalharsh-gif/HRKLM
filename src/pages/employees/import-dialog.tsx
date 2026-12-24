@@ -29,7 +29,7 @@ export function ImportEmployeesDialog({ open, onOpenChange }: { open: boolean; o
   const [step, setStep] = useState<Step>("upload");
   const [sheet, setSheet] = useState<ParsedSheet | null>(null);
   const [mapping, setMapping] = useState<Record<string, ImportField | "">>({});
-  const [opts, setOpts] = useState({ createMasters: true, updateExisting: false, initLeave: true });
+  const [opts, setOpts] = useState({ keepCodes: true, createMasters: true, updateExisting: false, initLeave: true });
   const [progress, setProgress] = useState(0);
   const [result, setResult] = useState<ImportSummary | null>(null);
   const [fileName, setFileName] = useState("");
@@ -45,8 +45,8 @@ export function ImportEmployeesDialog({ open, onOpenChange }: { open: boolean; o
   };
 
   const records = useMemo(
-    () => (sheet ? mapRows(sheet.rows, mapping, { prefix: actor.company.employee_code_prefix, padding: actor.company.employee_code_padding }) : []),
-    [sheet, mapping, actor.company],
+    () => (sheet ? mapRows(sheet.rows, mapping, { prefix: actor.company.employee_code_prefix, padding: actor.company.employee_code_padding, keepCodes: opts.keepCodes }) : []),
+    [sheet, mapping, actor.company, opts.keepCodes],
   );
   const valid = records.filter((r) => !r.errors.length);
   const invalid = records.filter((r) => r.errors.length);
@@ -191,6 +191,7 @@ export function ImportEmployeesDialog({ open, onOpenChange }: { open: boolean; o
             </div>
             <div className="space-y-2 rounded-lg border p-3 text-sm">
               {[
+                ["keepCodes", "Keep Employee IDs exactly as written in the sheet (no prefix or zero-padding)"],
                 ["createMasters", "Create missing departments, designations and branches automatically"],
                 ["updateExisting", "Update employees whose Employee ID already exists (otherwise they are skipped)"],
                 ["initLeave", "Allocate pro-rated leave balances for the current year"],

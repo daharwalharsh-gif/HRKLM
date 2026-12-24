@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 import { login, resetDemo, SHOTS, settle, watchErrors } from "./helpers";
 
 const ADMIN_ROUTES = [
-  "/", "/employees", "/employees/new", "/attendance", "/leave", "/shifts", "/payroll", "/performance", "/tasks", "/documents",
+  "/", "/employees", "/employees/new", "/attendance", "/leave", "/el-register", "/shifts", "/payroll", "/performance", "/tasks", "/documents",
   "/expenses", "/assets", "/helpdesk", "/exit", "/reports", "/workflows", "/users", "/settings", "/audit", "/me/holidays",
 ];
 const SELF_ROUTES = ["/", "/me/profile", "/me/attendance", "/me/leave", "/me/payslips", "/me/tasks", "/me/documents", "/me/expenses", "/me/tickets", "/me/performance", "/me/holidays", "/me/exit"];

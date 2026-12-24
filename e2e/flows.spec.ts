@@ -163,7 +163,7 @@ test("Excel import of an employee master", async ({ page }) => {
   await dlg.getByRole("button", { name: "Close" }).first().click();
 
   await page.getByPlaceholder(/search by name/i).fill("Import One");
-  await expect(page.getByText("EMP-0501")).toBeVisible();
+  await expect(page.getByText("501", { exact: true })).toBeVisible(); // Employee ID kept exactly as in the sheet
   expect(errors, errors.join("\n")).toEqual([]);
 });
 
@@ -176,7 +176,7 @@ test("EL register: recalculate balances, encash excess EL", async ({ page }) => 
 
   await page.getByRole("tab", { name: /EL Register/ }).click();
   await settle(page);
-  await expect(page.getByText(/Opening EL/i).first()).toBeVisible();
+  await expect(page.getByText(/Open(ing)? EL/i).first()).toBeVisible();
   await page.getByRole("button", { name: /Recalculate & sync/ }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: /Recalculate & sync/ }).click();
   await expect(page.getByText(/recalculat|synced|updated/i).first()).toBeVisible();

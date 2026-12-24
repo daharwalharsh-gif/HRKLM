@@ -92,6 +92,16 @@ describe("mapRows", () => {
     expect(r.extras.find((e) => e.label === "AGE")).toBeUndefined();
   });
 
+  it("keeps Employee IDs exactly as in the sheet when asked", () => {
+    const rows = mapRows(
+      [row({ "Emp ID": " 7 ", "Employee Name": "A One", DOJ: "01/01/2020" }), row({ "Emp ID": "045", "Employee Name": "B Two", DOJ: "01/01/2020" }), row({ "Emp ID": "7", "Employee Name": "C Three", DOJ: "01/01/2020" })],
+      mapping,
+      { ...opts, keepCodes: true },
+    );
+    expect(rows.map((r) => r.employee.employee_code)).toEqual(["7", "045", "7"]);
+    expect(rows[2].errors).toEqual(expect.arrayContaining(["Duplicate Employee ID 7 in file"]));
+  });
+
   it("flags missing required fields and duplicate IDs", () => {
     const rows = mapRows([row({ "Emp ID": "1", "Employee Name": "A One", DOJ: "01/01/2020" }), row({ "Emp ID": "1", "Employee Name": "", DOJ: "x" })], mapping, opts);
     expect(rows[0].errors).toEqual([]);

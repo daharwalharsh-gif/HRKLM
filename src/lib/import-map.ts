@@ -179,7 +179,8 @@ export function formatEmployeeCode(raw: string, prefix: string, padding: number)
   return s.toUpperCase();
 }
 
-export function mapRows(rows: Record<string, string>[], mapping: Record<string, ImportField | "">, opts: { prefix: string; padding: number }): ImportRecord[] {
+/** `keepCodes`: use the Employee ID exactly as the sheet has it (no prefix, no zero-padding). */
+export function mapRows(rows: Record<string, string>[], mapping: Record<string, ImportField | "">, opts: { prefix: string; padding: number; keepCodes?: boolean }): ImportRecord[] {
   const byField = new Map<ImportField, string>();
   for (const [h, f] of Object.entries(mapping)) if (f) byField.set(f, h);
   const get = (r: Record<string, string>, f: ImportField) => {
@@ -196,7 +197,7 @@ export function mapRows(rows: Record<string, string>[], mapping: Record<string, 
     const name = titleCase(get(r, "full_name").replace(/\s+/g, " "));
     if (!name) errors.push("Employee name is missing");
     const rawCode = get(r, "employee_code");
-    const code = rawCode ? formatEmployeeCode(rawCode, opts.prefix, opts.padding) : "";
+    const code = rawCode ? (opts.keepCodes ? rawCode.replace(/\s+/g, " ").trim() : formatEmployeeCode(rawCode, opts.prefix, opts.padding)) : "";
     if (code) {
       if (seen.has(code)) errors.push(`Duplicate Employee ID ${code} in file`);
       seen.add(code);

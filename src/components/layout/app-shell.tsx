@@ -167,7 +167,7 @@ export function AppShell() {
             <UserMenu />
           </div>
         </header>
-        <main className="mx-auto w-full max-w-[1600px] flex-1 p-4 md:p-6 lg:p-8">
+        <main className="mx-auto w-full max-w-[1600px] flex-1 p-4 md:p-6">
           <Outlet />
         </main>
       </div>

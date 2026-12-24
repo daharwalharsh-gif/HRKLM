@@ -20,6 +20,7 @@ const Attendance = page(() => import("@/pages/attendance/attendance"), "Attendan
 const MyAttendance = page(() => import("@/pages/attendance/my-attendance"), "MyAttendancePage");
 const Leave = page(() => import("@/pages/leave/leave"), "LeavePage");
 const MyLeave = page(() => import("@/pages/leave/leave"), "MyLeavePage");
+const ElRegister = page(() => import("@/pages/leave/el-register"), "ElRegisterPage");
 const Shifts = page(() => import("@/pages/shifts/shifts"), "ShiftsPage");
 const Payroll = page(() => import("@/pages/payroll/payroll"), "PayrollPage");
 const PayrollRun = page(() => import("@/pages/payroll/payroll-run"), "PayrollRunPage");
@@ -66,6 +67,7 @@ export default function App() {
           <Route path="employees/:id/edit" element={guard("employees", <EmployeeForm />, "edit")} />
           <Route path="attendance" element={guard("attendance", <Attendance />)} />
           <Route path="leave" element={<Leave />} />
+          <Route path="el-register" element={guard("leave", <ElRegister />)} />
           <Route path="shifts" element={guard("shifts", <Shifts />)} />
           <Route path="payroll" element={guard("payroll", <Payroll />)} />
           <Route path="payroll/:id" element={guard("payroll", <PayrollRun />)} />

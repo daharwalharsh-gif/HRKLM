@@ -1,19 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   Briefcase, CakeSlice, CalendarCheck2, CalendarClock, CalendarX2, ClipboardList, Clock, Hourglass, IndianRupee, LogIn, LogOut, Megaphone, Plane,
-  PartyPopper, TrendingUp, UserCheck, UserMinus, UserPlus, Users, Wallet,
+  PartyPopper, UserCheck, UserMinus, UserPlus, Users, Wallet,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { AXIS, ChartCard, ChartTooltip } from "@/components/common/chart-card";
 import { EmployeeAvatar, EmployeeCell } from "@/components/common/employee";
-import { EmptyState, ErrorState, LoadingState, Section, StatCard } from "@/components/common/page";
+import { EmptyState, ErrorState, LoadingState, Section, STAT_TONES, StatCard } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
-import { db, f } from "@/data";
-import type { Attendance } from "@/data/types";
+import { db, f, type DirectoryEntry } from "@/data";
+import type { Attendance, AuditLog } from "@/data/types";
 import { useAuth } from "@/hooks/use-auth";
 import { useAction } from "@/hooks/use-data";
 import { useLookups } from "@/hooks/use-lookups";
@@ -189,63 +189,59 @@ function AdminDashboard() {
 
   const growthLast = m.growth[m.growth.length - 1];
   const growthFirst = m.growth[0];
+  const attPct = m.active ? Math.round((m.present / m.active) * 100) : 0;
+  const quick = "h-7 border-white/25 bg-white/10 px-2.5 text-xs text-white hover:bg-white/20 hover:text-white";
 
   return (
-    <div className="space-y-6">
-      {/* Hero */}
-      <div className="bg-hero relative overflow-hidden rounded-2xl p-6 text-white shadow-lg shadow-blue-900/20 md:p-8">
-        <div className="absolute -top-20 -right-10 size-72 rounded-full bg-white/5 blur-2xl" />
-        <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <p className="text-sm text-blue-100/80">{fmtDate(today, "long")}</p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight md:text-3xl">
-              {greeting()}, {user?.full_name.split(" ")[0]} 👋
-            </h1>
-            <p className="mt-1 text-sm text-blue-100/80">
-              {m.isOff ? "Today is a holiday / weekly off." : `${m.present} of ${m.active} active employees are at work today.`} {m.pendingLeaves > 0 && `${m.pendingLeaves} leave request(s) need attention.`}
-            </p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              {can("employees", "add") && (
-                <Button size="sm" className="bg-white text-[#172554] hover:bg-blue-50" onClick={() => nav("/employees/new")}>
-                  <UserPlus /> Add Employee
-                </Button>
-              )}
-              {can("attendance", "edit") && (
-                <Button size="sm" variant="outline" className="border-white/25 bg-white/10 text-white hover:bg-white/20 hover:text-white" onClick={() => nav("/attendance")}>
-                  <CalendarCheck2 /> Attendance register
-                </Button>
-              )}
-              {can("leave", "approve") && (
-                <Button size="sm" variant="outline" className="border-white/25 bg-white/10 text-white hover:bg-white/20 hover:text-white" onClick={() => nav("/leave")}>
-                  <Plane /> Leave approvals
-                </Button>
-              )}
-              {can("payroll", "add") && (
-                <Button size="sm" variant="outline" className="border-white/25 bg-white/10 text-white hover:bg-white/20 hover:text-white" onClick={() => nav("/payroll")}>
-                  <Wallet /> Run payroll
-                </Button>
-              )}
-            </div>
-          </div>
-          {employee && (
-            <div className="w-full lg:w-[380px]">
-              <CheckInCard />
-            </div>
+    // One screen on laptops and desktops, like a Power BI report: title bar, KPI strip and two
+    // rows of panels sharing the remaining height (100dvh − header 4rem − page padding 3rem).
+    // Phones and tablets scroll as usual.
+    <div className="flex flex-col gap-3 lg:h-[calc(100dvh-7rem)] lg:min-h-[36rem]">
+      <div className="bg-hero flex shrink-0 flex-col gap-2 rounded-xl px-4 py-2 text-white shadow-md shadow-blue-900/15 md:flex-row md:items-center md:justify-between">
+        <div className="min-w-0">
+          <h1 className="truncate text-base font-semibold tracking-tight">
+            {greeting()}, {user?.full_name.split(" ")[0]} 👋
+          </h1>
+          <p className="truncate text-xs text-blue-100/80">
+            {fmtDate(today, "long")} · {m.isOff ? "Holiday / weekly off" : `${m.present} of ${m.active} active employees at work`}
+            {m.pendingLeaves > 0 && ` · ${m.pendingLeaves} leave request(s) waiting`}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {can("employees", "add") && (
+            <Button size="sm" className="h-7 bg-white px-2.5 text-xs text-[#172554] hover:bg-blue-50" onClick={() => nav("/employees/new")}>
+              <UserPlus /> Add Employee
+            </Button>
           )}
+          {can("attendance", "edit") && (
+            <Button size="sm" variant="outline" className={quick} onClick={() => nav("/attendance")}>
+              <CalendarCheck2 /> Attendance
+            </Button>
+          )}
+          {can("leave", "approve") && (
+            <Button size="sm" variant="outline" className={quick} onClick={() => nav("/leave")}>
+              <Plane /> Leave approvals
+            </Button>
+          )}
+          {can("payroll", "add") && (
+            <Button size="sm" variant="outline" className={quick} onClick={() => nav("/payroll")}>
+              <Wallet /> Run payroll
+            </Button>
+          )}
+          {employee && <CheckInInline />}
         </div>
       </div>
 
-      {/* KPIs */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <StatCard label="Total employees" value={m.total} icon={Users} tone="navy" hint={`${m.total - m.active} inactive / exited`} onClick={() => nav("/employees")} />
-        <StatCard label="Active employees" value={m.active} icon={UserCheck} tone="green" hint="Active, probation & notice" onClick={() => nav("/employees?status=current")} />
-        <StatCard label="Present today" value={m.present} icon={CalendarCheck2} tone="blue" hint={m.isOff ? "Holiday / week off" : `${m.active ? Math.round((m.present / m.active) * 100) : 0}% attendance`} onClick={() => nav("/attendance")} />
-        <StatCard label="Absent today" value={m.absent} icon={CalendarX2} tone="red" hint={m.notIn ? `${m.notIn} not checked in yet` : "Marked absent"} onClick={() => nav("/attendance")} />
-        <StatCard label="On leave" value={m.onLeave} icon={Plane} tone="violet" hint="Approved leave today" onClick={() => nav("/leave")} />
-        <StatCard label="New joiners" value={m.joiners.length} icon={UserPlus} tone="cyan" hint={fmtMonth(today, true)} onClick={() => nav("/employees")} />
-        <StatCard label="Resigned / exited" value={m.resigned.length} icon={UserMinus} tone="slate" hint={`Since 1 Jan ${today.slice(0, 4)}`} onClick={() => nav(can("exit", "view") ? "/exit" : "/employees")} />
+      <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 2xl:grid-cols-10">
+        <KpiTile label="Total employees" value={m.total} icon={Users} tone="navy" hint={`${m.total - m.active} inactive / exited`} onClick={() => nav("/employees")} />
+        <KpiTile label="Active employees" value={m.active} icon={UserCheck} tone="green" hint="Active, probation & notice" onClick={() => nav("/employees?status=current")} />
+        <KpiTile label="Present today" value={m.present} icon={CalendarCheck2} tone="blue" hint={m.isOff ? "Holiday / week off" : `${attPct}% attendance`} onClick={() => nav("/attendance")} />
+        <KpiTile label="Absent today" value={m.absent} icon={CalendarX2} tone="red" hint={m.notIn ? `${m.notIn} not checked in yet` : "Marked absent"} onClick={() => nav("/attendance")} />
+        <KpiTile label="On leave" value={m.onLeave} icon={Plane} tone="violet" hint="Approved leave today" onClick={() => nav("/leave")} />
+        <KpiTile label="New joiners" value={m.joiners.length} icon={UserPlus} tone="cyan" hint={fmtMonth(today, true)} onClick={() => nav("/employees")} />
+        <KpiTile label="Resigned / exited" value={m.resigned.length} icon={UserMinus} tone="slate" hint={`Since 1 Jan ${today.slice(0, 4)}`} onClick={() => nav(can("exit", "view") ? "/exit" : "/employees")} />
         {can("payroll", "view") ? (
-          <StatCard
+          <KpiTile
             label="Monthly payroll"
             value={fmtMoneyCompact(m.monthlyPayroll)}
             icon={IndianRupee}
@@ -254,44 +250,47 @@ function AdminDashboard() {
             onClick={() => nav("/payroll")}
           />
         ) : (
-          <StatCard label="Departments" value={m.dept.length} icon={Briefcase} tone="green" hint="With active employees" />
+          <KpiTile label="Departments" value={m.dept.length} icon={Briefcase} tone="green" hint="With active employees" />
         )}
-        <StatCard label="Pending leave approvals" value={m.pendingLeaves} icon={Hourglass} tone="amber" hint="Manager + HR queue" onClick={() => nav("/leave")} />
-        <StatCard label="Pending tasks" value={m.pendingTasks} icon={ClipboardList} tone="blue" hint={m.overdueTasks ? `${m.overdueTasks} overdue` : "None overdue"} onClick={() => nav("/tasks")} />
+        <KpiTile label="Pending leave approvals" value={m.pendingLeaves} icon={Hourglass} tone="amber" hint="Manager + HR queue" onClick={() => nav("/leave")} />
+        <KpiTile label="Pending tasks" value={m.pendingTasks} icon={ClipboardList} tone="blue" hint={m.overdueTasks ? `${m.overdueTasks} overdue` : "None overdue"} onClick={() => nav("/tasks")} />
       </div>
 
-      {/* Charts row */}
-      <div className="grid gap-6 xl:grid-cols-2">
+      <div className="grid min-h-0 flex-1 gap-3 md:grid-cols-2 lg:grid-cols-3 lg:grid-rows-2">
         <ChartCard
+          fill
+          dense
           title="Department-wise employees"
           description="Active headcount by department"
           table={{ columns: ["Department", "Employees"], rows: m.dept.map((d) => [d.name, d.count]) }}
         >
           {m.dept.length ? (
-            <div style={{ height: Math.max(220, m.dept.length * 30 + 20) }}>
+            <div className="h-64 lg:h-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={m.dept} layout="vertical" margin={{ left: 8, right: 36, top: 4, bottom: 4 }} barCategoryGap={6}>
+                <BarChart data={m.dept} layout="vertical" margin={{ left: 0, right: 28, top: 0, bottom: 0 }} barCategoryGap="18%">
                   <CartesianGrid horizontal={false} stroke="var(--chart-grid)" />
-                  <XAxis type="number" allowDecimals={false} tick={AXIS} axisLine={false} tickLine={false} />
-                  <YAxis type="category" dataKey="name" width={104} tick={{ ...AXIS, fill: "var(--foreground)" }} axisLine={false} tickLine={false} />
+                  <XAxis type="number" hide allowDecimals={false} />
+                  <YAxis type="category" dataKey="name" width={92} interval={0} tick={{ ...AXIS, fontSize: 10.5, fill: "var(--foreground)" }} axisLine={false} tickLine={false} />
                   <Tooltip cursor={{ fill: "var(--muted)", opacity: 0.6 }} content={(p) => <ChartTooltip {...(p as object)} format={(v) => `${v} employees`} />} />
-                  <Bar dataKey="count" name="Employees" fill="var(--brand-blue)" radius={[0, 4, 4, 0]} maxBarSize={18} label={{ position: "right", fontSize: 11, fill: "var(--muted-foreground)" }} />
+                  <Bar dataKey="count" name="Employees" fill="var(--brand-blue)" radius={[0, 4, 4, 0]} maxBarSize={14} label={{ position: "right", fontSize: 10.5, fill: "var(--muted-foreground)" }} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
           ) : (
-            <EmptyState title="No employees yet" />
+            <EmptyState title="No employees yet" className="py-6" />
           )}
         </ChartCard>
 
         <ChartCard
+          fill
+          dense
           title="Monthly attendance trend"
           description="Share of marked working days attended (half day = ½)"
           table={{ columns: ["Month", "Attendance %", "Records"], rows: m.trend.map((t) => [fmtMonth(t.month, true), t.rate == null ? "No data" : `${t.rate}%`, t.records]) }}
         >
-          <div className="h-[260px]">
+          <div className="h-56 lg:h-full">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={m.trend} margin={{ left: -12, right: 12, top: 8, bottom: 0 }}>
+              <AreaChart data={m.trend} margin={{ left: -14, right: 10, top: 6, bottom: 0 }}>
                 <defs>
                   <linearGradient id="attFill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="var(--brand-blue)" stopOpacity={0.22} />
@@ -302,118 +301,133 @@ function AdminDashboard() {
                 <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} />
                 <YAxis domain={[0, 100]} tick={AXIS} axisLine={false} tickLine={false} tickFormatter={(v) => `${v}%`} />
                 <Tooltip cursor={{ stroke: "var(--muted-foreground)", strokeDasharray: "3 3" }} content={(p) => <ChartTooltip {...(p as object)} format={(v) => `${v}%`} />} />
-                <Area type="monotone" dataKey="rate" name="Attendance" stroke="var(--brand-blue)" strokeWidth={2} fill="url(#attFill)" dot={{ r: 4, strokeWidth: 2, fill: "var(--card)" }} activeDot={{ r: 5 }} />
+                <Area type="monotone" dataKey="rate" name="Attendance" stroke="var(--brand-blue)" strokeWidth={2} fill="url(#attFill)" dot={{ r: 3, strokeWidth: 2, fill: "var(--card)" }} activeDot={{ r: 5 }} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
         </ChartCard>
-      </div>
 
-      <div className="grid gap-6 xl:grid-cols-3">
         <ChartCard
-          className="xl:col-span-2"
-          title="Employee growth analytics"
-          description={`Headcount ${growthFirst.headcount} → ${growthLast.headcount} over 12 months`}
-          table={{ columns: ["Month", "Headcount", "Joiners", "Leavers"], rows: m.growth.map((g) => [fmtMonth(g.month, true), g.headcount, g.joiners, g.leavers]) }}
+          fill
+          dense
+          title="Headcount"
+          description={`At month end · ${growthFirst.headcount} → ${growthLast.headcount} in 12 months`}
+          table={{ columns: ["Month", "Headcount"], rows: m.growth.map((g) => [fmtMonth(g.month, true), g.headcount]) }}
         >
-          <div className="grid gap-4 lg:grid-cols-2">
-            <div>
-              <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <TrendingUp className="size-3.5" /> Headcount at month end
-              </p>
-              <div className="h-[220px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={m.growth} margin={{ left: -16, right: 8, top: 8, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="hcFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="var(--brand-blue)" stopOpacity={0.2} />
-                        <stop offset="100%" stopColor="var(--brand-blue)" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
-                    <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={16} />
-                    <YAxis allowDecimals={false} tick={AXIS} axisLine={false} tickLine={false} />
-                    <Tooltip cursor={{ stroke: "var(--muted-foreground)", strokeDasharray: "3 3" }} content={(p) => <ChartTooltip {...(p as object)} />} />
-                    <Area type="monotone" dataKey="headcount" name="Headcount" stroke="var(--brand-blue)" strokeWidth={2} fill="url(#hcFill)" />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-            <div>
-              <p className="mb-2 text-xs font-medium text-muted-foreground">Joiners vs leavers</p>
-              <div className="h-[220px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={m.growth} margin={{ left: -20, right: 8, top: 8, bottom: 0 }} barGap={2}>
-                    <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
-                    <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={16} />
-                    <YAxis allowDecimals={false} tick={AXIS} axisLine={false} tickLine={false} />
-                    <Tooltip cursor={{ fill: "var(--muted)", opacity: 0.6 }} content={(p) => <ChartTooltip {...(p as object)} />} />
-                    <Legend iconType="square" iconSize={9} wrapperStyle={{ fontSize: 11, color: "var(--muted-foreground)" }} />
-                    <Bar dataKey="joiners" name="Joiners" fill="var(--series-1)" radius={[4, 4, 0, 0]} maxBarSize={12} />
-                    <Bar dataKey="leavers" name="Leavers" fill="var(--series-2)" radius={[4, 4, 0, 0]} maxBarSize={12} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
+          <div className="h-56 lg:h-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={m.growth} margin={{ left: -18, right: 8, top: 6, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="hcFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="var(--brand-blue)" stopOpacity={0.2} />
+                    <stop offset="100%" stopColor="var(--brand-blue)" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
+                <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={14} />
+                <YAxis allowDecimals={false} tick={AXIS} axisLine={false} tickLine={false} />
+                <Tooltip cursor={{ stroke: "var(--muted-foreground)", strokeDasharray: "3 3" }} content={(p) => <ChartTooltip {...(p as object)} />} />
+                <Area type="monotone" dataKey="headcount" name="Headcount" stroke="var(--brand-blue)" strokeWidth={2} fill="url(#hcFill)" />
+              </AreaChart>
+            </ResponsiveContainer>
           </div>
         </ChartCard>
 
-        <Section title="Today at a glance" description={fmtDate(today, "long")} contentClassName="p-0">
+        <ChartCard
+          fill
+          dense
+          title="Joiners vs leavers"
+          description="Per month, last 12 months"
+          table={{ columns: ["Month", "Joiners", "Leavers"], rows: m.growth.map((g) => [fmtMonth(g.month, true), g.joiners, g.leavers]) }}
+        >
+          <div className="h-56 lg:h-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={m.growth} margin={{ left: -22, right: 8, top: 6, bottom: 0 }} barGap={2}>
+                <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
+                <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={14} />
+                <YAxis allowDecimals={false} tick={AXIS} axisLine={false} tickLine={false} />
+                <Tooltip cursor={{ fill: "var(--muted)", opacity: 0.6 }} content={(p) => <ChartTooltip {...(p as object)} />} />
+                <Legend iconType="square" iconSize={8} verticalAlign="top" align="right" height={18} wrapperStyle={{ fontSize: 11, color: "var(--muted-foreground)" }} />
+                <Bar dataKey="joiners" name="Joiners" fill="var(--series-1)" radius={[3, 3, 0, 0]} maxBarSize={10} />
+                <Bar dataKey="leavers" name="Leavers" fill="var(--series-2)" radius={[3, 3, 0, 0]} maxBarSize={10} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </ChartCard>
+
+        <Section fill dense title="Today at a glance" description={fmtDate(today, "long")} contentClassName="scrollbar-thin max-h-80 overflow-auto p-0 lg:max-h-none">
           <TodayList data={m} />
         </Section>
-      </div>
 
-      <div className="grid gap-6 xl:grid-cols-3">
-        <Section title="Recent activity" description="Latest changes across modules" actions={can("audit", "view") ? <Button variant="ghost" size="sm" asChild><Link to="/audit">View all</Link></Button> : undefined} contentClassName="p-0">
-          {q.data.audit.length ? (
-            <ul className="divide-y">
-              {q.data.audit.slice(0, 8).map((l) => {
-                const a = describeAudit(l);
-                return (
-                  <li key={l.id} className="flex gap-3 px-5 py-3">
-                    <span className="mt-1.5 size-2 shrink-0 rounded-full bg-brand-blue" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">{a.title}</p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {[l.employee_id ? L.empName(l.employee_id) : null, a.detail].filter(Boolean).join(" · ") || "—"}
-                      </p>
-                    </div>
-                    <span className="shrink-0 text-[11px] text-muted-foreground">{timeAgo(l.created_at)}</span>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <EmptyState title="No activity yet" />
-          )}
-        </Section>
-
-        <Section title="Celebrations" description="Birthdays & work anniversaries · next 30 days" contentClassName="p-0">
-          {m.celebrations.length ? (
-            <ul className="divide-y">
-              {m.celebrations.slice(0, 7).map((c) => (
-                <li key={c.e.id + c.kind} className="flex items-center gap-3 px-5 py-2.5">
-                  <EmployeeAvatar name={c.e.full_name} photo={c.e.photo_url} size={34} />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{c.e.full_name}</p>
-                    <p className="text-xs text-muted-foreground">{c.kind === "birthday" ? "Birthday" : `${c.years} year${c.years > 1 ? "s" : ""} at ${company?.name}`}</p>
-                  </div>
-                  <span className={cn("flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium", c.date === today ? "bg-pink-100 text-pink-700 dark:bg-pink-500/15 dark:text-pink-300" : "bg-muted text-muted-foreground")}>
-                    {c.kind === "birthday" ? <CakeSlice className="size-3" /> : <PartyPopper className="size-3" />}
-                    {c.date === today ? "Today" : fmtDate(c.date).slice(0, 6)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <EmptyState icon={CakeSlice} title="No celebrations in the next 30 days" />
-          )}
-        </Section>
-
-        <Announcements rows={q.data.ann} />
+        <FeedCard audit={q.data.audit} celebrations={m.celebrations} announcements={q.data.ann} canAudit={can("audit", "view")} companyName={company?.name} />
       </div>
     </div>
   );
+}
+
+/** Compact KPI tile for the one-screen dashboard: the full label always shows (it wraps, never truncates). */
+function KpiTile({
+  label,
+  value,
+  icon: I,
+  tone,
+  hint,
+  onClick,
+}: {
+  label: string;
+  value: ReactNode;
+  icon: ComponentType<{ className?: string }>;
+  tone: keyof typeof STAT_TONES;
+  hint?: string;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={!onClick}
+      title={hint ? `${label}: ${hint}` : label}
+      className={cn(
+        "flex min-w-0 items-center gap-2.5 rounded-xl border bg-card px-3 py-2 text-left shadow-xs transition disabled:cursor-default",
+        onClick && "hover:border-brand-blue/40 hover:shadow-sm",
+      )}
+    >
+      <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br", STAT_TONES[tone])}>
+        <I className="size-4" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[0.72rem] leading-tight font-medium text-muted-foreground">{label}</span>
+        <span className="block text-lg leading-snug font-semibold tracking-tight tabular">{value}</span>
+        {hint && <span className="block truncate text-[0.7rem] leading-tight text-muted-foreground">{hint}</span>}
+      </span>
+    </button>
+  );
+}
+
+/** Check-in / check-out in the dashboard title bar (HR users who are employees too). */
+function CheckInInline() {
+  const { employee, company } = useAuth();
+  const rec = useQuery({ queryKey: ["attendance", "today", employee?.id], queryFn: () => todayRecord(employee!.id), enabled: !!employee });
+  const doIn = useAction(() => checkIn(company!, employee!), { success: "Checked in. Have a productive day!" });
+  const doOut = useAction(() => checkOut(company!, employee!), { success: "Checked out. See you tomorrow!" });
+  if (!employee || !company) return null;
+  const r = rec.data;
+  const webOn = company.settings.attendance.allow_web_checkin !== false;
+  const btn = "h-7 px-2.5 text-xs text-white";
+  if (r?.status === "on_leave") return <span className="rounded-full bg-violet-400/25 px-2.5 py-1 text-xs">On leave today</span>;
+  if (!r?.check_in)
+    return (
+      <Button size="sm" className={cn(btn, "bg-emerald-500 hover:bg-emerald-600")} onClick={() => doIn.mutate(undefined)} disabled={doIn.isPending || !webOn} title={webOn ? undefined : "Web check-in disabled"}>
+        <LogIn /> Check in
+      </Button>
+    );
+  if (!r.check_out)
+    return (
+      <Button size="sm" className={cn(btn, "bg-amber-500 hover:bg-amber-600")} onClick={() => doOut.mutate(undefined)} disabled={doOut.isPending} title={`In since ${fmtTime(r.check_in)}`}>
+        <LogOut /> Check out
+      </Button>
+    );
+  return <span className="rounded-full bg-emerald-400/25 px-2.5 py-1 text-xs">Day complete ✓</span>;
 }
 
 function TodayList({ data }: { data: { todayAtt: Attendance[]; onLeaveIds: Set<string> } }) {
@@ -422,39 +436,160 @@ function TodayList({ data }: { data: { todayAtt: Attendance[]; onLeaveIds: Set<s
   const leave = [...data.onLeaveIds];
   return (
     <div className="divide-y">
-      <div className="px-5 py-3">
-        <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+      <div className="px-4 py-2.5">
+        <p className="mb-1.5 flex items-center gap-1.5 text-[0.7rem] font-semibold tracking-wide text-muted-foreground uppercase">
           <Plane className="size-3.5" /> On leave ({leave.length})
         </p>
         {leave.length ? (
-          <div className="space-y-2">
-            {leave.slice(0, 4).map((id) => (
-              <EmployeeCell key={id} id={id} size={28} />
+          <div className="space-y-1.5">
+            {leave.map((id) => (
+              <EmployeeCell key={id} id={id} size={24} />
             ))}
           </div>
         ) : (
-          <p className="text-sm text-muted-foreground">Nobody is on leave today.</p>
+          <p className="text-xs text-muted-foreground">Nobody is on leave today.</p>
         )}
       </div>
-      <div className="px-5 py-3">
-        <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+      <div className="px-4 py-2.5">
+        <p className="mb-1.5 flex items-center gap-1.5 text-[0.7rem] font-semibold tracking-wide text-muted-foreground uppercase">
           <Clock className="size-3.5" /> Late arrivals ({late.length})
         </p>
         {late.length ? (
-          <div className="space-y-2">
-            {late.slice(0, 4).map((a) => (
+          <div className="space-y-1.5">
+            {late.map((a) => (
               <div key={a.id} className="flex items-center justify-between gap-2">
-                <EmployeeCell id={a.employee_id} size={28} sub={`In ${fmtTime(a.check_in)}`} />
+                <EmployeeCell id={a.employee_id} size={24} sub={`In ${fmtTime(a.check_in)}`} />
                 <StatusBadge status="late" label={`${a.late_minutes}m late`} />
               </div>
             ))}
           </div>
         ) : (
-          <p className="text-sm text-muted-foreground">No late arrivals recorded.</p>
+          <p className="text-xs text-muted-foreground">No late arrivals recorded.</p>
         )}
       </div>
-      <div className="px-5 py-3 text-xs text-muted-foreground">Shift timings: {L.shifts.map((s) => `${s.code ?? s.name} ${s.start_time.slice(0, 5)}`).join(" · ") || "—"}</div>
+      <div className="px-4 py-2.5 text-xs text-muted-foreground">Shift timings: {L.shifts.map((s) => `${s.code ?? s.name} ${s.start_time.slice(0, 5)}`).join(" · ") || "—"}</div>
     </div>
+  );
+}
+
+type FeedTab = "activity" | "celebrations" | "news";
+
+/** Recent activity, celebrations and announcements in one card (switchable), so the dashboard stays one screen. */
+function FeedCard({
+  audit,
+  celebrations,
+  announcements,
+  canAudit,
+  companyName,
+}: {
+  audit: AuditLog[];
+  celebrations: { e: DirectoryEntry; date: string; kind: "birthday" | "anniversary"; years: number }[];
+  announcements: { id: string; title: string; body: string; priority: string; is_pinned: boolean; published_at: string; expires_at: string | null }[];
+  canAudit: boolean;
+  companyName?: string;
+}) {
+  const L = useLookups();
+  const today = todayISO();
+  const [tab, setTab] = useState<FeedTab>("activity");
+  const news = announcements.filter((a) => !a.expires_at || a.expires_at >= today).sort((a, b) => Number(b.is_pinned) - Number(a.is_pinned));
+  const tabs: { key: FeedTab; label: string; n: number }[] = [
+    { key: "activity", label: "Activity", n: audit.length },
+    { key: "celebrations", label: "Celebrations", n: celebrations.length },
+    { key: "news", label: "News", n: news.length },
+  ];
+  return (
+    <Section
+      fill
+      dense
+      title={
+        <span className="flex items-center gap-1" role="tablist" aria-label="Dashboard feed">
+          {tabs.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.key}
+              onClick={() => setTab(t.key)}
+              className={cn("rounded-md px-2 py-0.5 text-sm transition", tab === t.key ? "bg-secondary font-semibold text-foreground" : "font-medium text-muted-foreground hover:text-foreground")}
+            >
+              {t.label}
+              {t.n > 0 && <span className="ml-1 text-[0.7rem] text-muted-foreground tabular">{t.n}</span>}
+            </button>
+          ))}
+        </span>
+      }
+      actions={
+        tab === "activity" && canAudit ? (
+          <Button variant="ghost" size="sm" className="h-7 text-xs" asChild>
+            <Link to="/audit">View all</Link>
+          </Button>
+        ) : tab === "news" ? (
+          <Button variant="ghost" size="sm" className="h-7 text-xs" asChild>
+            <Link to="/me/holidays">All</Link>
+          </Button>
+        ) : undefined
+      }
+      contentClassName="scrollbar-thin max-h-80 overflow-auto p-0 lg:max-h-none"
+    >
+      {tab === "activity" &&
+        (audit.length ? (
+          <ul className="divide-y">
+            {audit.map((l) => {
+              const a = describeAudit(l);
+              return (
+                <li key={l.id} className="flex gap-2.5 px-4 py-2">
+                  <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-brand-blue" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[0.8rem] font-medium">{a.title}</p>
+                    <p className="truncate text-[0.7rem] text-muted-foreground">{[l.employee_id ? L.empName(l.employee_id) : null, a.detail].filter(Boolean).join(" · ") || "—"}</p>
+                  </div>
+                  <span className="shrink-0 text-[0.68rem] text-muted-foreground">{timeAgo(l.created_at)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <EmptyState title="No activity yet" className="py-6" />
+        ))}
+      {tab === "celebrations" &&
+        (celebrations.length ? (
+          <ul className="divide-y">
+            {celebrations.map((c) => (
+              <li key={c.e.id + c.kind} className="flex items-center gap-2.5 px-4 py-2">
+                <EmployeeAvatar name={c.e.full_name} photo={c.e.photo_url} size={26} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[0.8rem] font-medium">{c.e.full_name}</p>
+                  <p className="text-[0.7rem] text-muted-foreground">{c.kind === "birthday" ? "Birthday" : `${c.years} year${c.years > 1 ? "s" : ""} at ${companyName ?? "the company"}`}</p>
+                </div>
+                <span className={cn("flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.7rem] font-medium", c.date === today ? "bg-pink-100 text-pink-700 dark:bg-pink-500/15 dark:text-pink-300" : "bg-muted text-muted-foreground")}>
+                  {c.kind === "birthday" ? <CakeSlice className="size-3" /> : <PartyPopper className="size-3" />}
+                  {c.date === today ? "Today" : fmtDate(c.date).slice(0, 6)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <EmptyState icon={CakeSlice} title="No celebrations in the next 30 days" className="py-6" />
+        ))}
+      {tab === "news" &&
+        (news.length ? (
+          <ul className="divide-y">
+            {news.map((a) => (
+              <li key={a.id} className="px-4 py-2">
+                <div className="flex items-center gap-2">
+                  <Megaphone className="size-3.5 shrink-0 text-brand-blue" />
+                  <p className="truncate text-[0.8rem] font-medium">{a.title}</p>
+                  {a.priority !== "normal" && <StatusBadge status={a.priority} className="ml-auto" />}
+                </div>
+                <p className="mt-0.5 line-clamp-2 text-[0.7rem] text-muted-foreground">{a.body}</p>
+                <p className="mt-0.5 text-[0.68rem] text-muted-foreground/80">{timeAgo(a.published_at)}</p>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <EmptyState icon={Megaphone} title="No announcements" className="py-6" />
+        ))}
+    </Section>
   );
 }
 

@@ -27,7 +27,7 @@ export function PageHeader({ title, description, icon: I, actions, children }: {
   );
 }
 
-const TONES = {
+export const STAT_TONES = {
   blue: "from-blue-500/15 to-blue-500/5 text-blue-600 dark:text-blue-400",
   green: "from-emerald-500/15 to-emerald-500/5 text-emerald-600 dark:text-emerald-400",
   amber: "from-amber-500/15 to-amber-500/5 text-amber-600 dark:text-amber-400",
@@ -50,7 +50,7 @@ export function StatCard({
   label: string;
   value: ReactNode;
   icon: Icon;
-  tone?: keyof typeof TONES;
+  tone?: keyof typeof STAT_TONES;
   hint?: ReactNode;
   onClick?: () => void;
   loading?: boolean;
@@ -69,7 +69,7 @@ export function StatCard({
           {loading ? <Skeleton className="mt-2 h-7 w-16" /> : <p className="mt-1.5 text-2xl font-semibold tracking-tight tabular">{value}</p>}
           {hint && <p className="mt-1 truncate text-xs text-muted-foreground">{hint}</p>}
         </div>
-        <div className={cn("flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br", TONES[tone])}>
+        <div className={cn("flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br", STAT_TONES[tone])}>
           <I className="size-5" />
         </div>
       </CardContent>
@@ -77,19 +77,41 @@ export function StatCard({
   );
 }
 
-export function Section({ title, description, actions, children, className, contentClassName }: { title?: ReactNode; description?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; contentClassName?: string }) {
+/**
+ * Card with a title bar. `fill` makes it take the full height its grid cell gives it (the
+ * content area grows, children use h-full); `dense` tightens it for one-screen dashboards.
+ */
+export function Section({
+  title,
+  description,
+  actions,
+  children,
+  className,
+  contentClassName,
+  fill,
+  dense,
+}: {
+  title?: ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  contentClassName?: string;
+  fill?: boolean;
+  dense?: boolean;
+}) {
   return (
-    <Card className={cn("gap-0 py-0 shadow-xs", className)}>
+    <Card className={cn("gap-0 py-0 shadow-xs", fill && "flex h-full min-h-0 flex-col", className)}>
       {(title || actions) && (
-        <CardHeader className="flex flex-row items-center justify-between gap-3 border-b px-5 py-3.5 [.border-b]:pb-3.5">
+        <CardHeader className={cn("flex flex-row items-center justify-between gap-3 border-b", dense ? "px-4 py-2 [.border-b]:pb-2" : "px-5 py-3.5 [.border-b]:pb-3.5")}>
           <div className="min-w-0">
-            {title && <CardTitle className="text-[15px] font-semibold">{title}</CardTitle>}
-            {description && <CardDescription className="mt-0.5 text-xs">{description}</CardDescription>}
+            {title && <CardTitle className={cn("font-semibold", dense ? "text-sm" : "text-[15px]")}>{title}</CardTitle>}
+            {description && <CardDescription className={cn("mt-0.5 text-xs", dense && "truncate")}>{description}</CardDescription>}
           </div>
           {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         </CardHeader>
       )}
-      <CardContent className={cn("p-5", contentClassName)}>{children}</CardContent>
+      <CardContent className={cn(dense ? "p-3" : "p-5", fill && "min-h-0 flex-1", contentClassName)}>{children}</CardContent>
     </Card>
   );
 }

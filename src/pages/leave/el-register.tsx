@@ -4,7 +4,7 @@
  */
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Banknote, CheckCircle2, ChevronLeft, ChevronRight, FileSpreadsheet, Loader2, RefreshCw, RotateCcw, Save, Scale, TrendingUp, Undo2, Upload, Users } from "lucide-react";
+import { AlertTriangle, Banknote, BookOpenCheck, CheckCircle2, ChevronLeft, ChevronRight, FileSpreadsheet, Loader2, RefreshCw, RotateCcw, Save, Scale, TrendingUp, Undo2, Upload, Users } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -16,7 +16,8 @@ import { useConfirm } from "@/components/common/confirm";
 import { DataTable, type Column } from "@/components/common/data-table";
 import { ExportMenu } from "@/components/common/export-menu";
 import { Field, FileInput, SearchInput, SelectField } from "@/components/common/form";
-import { EmptyState, ErrorState, Section, StatCard } from "@/components/common/page";
+import { EmptyState, ErrorState, PageHeader, Section, StatCard } from "@/components/common/page";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useActor, useAuth } from "@/hooks/use-auth";
 import { useAction } from "@/hooks/use-data";
 import { useElRegister } from "@/hooks/use-el";
@@ -57,6 +58,32 @@ function Legend() {
 /* EL Register (Sheet1)                                                */
 /* ------------------------------------------------------------------ */
 
+/** Stand-alone page (sidebar → EL Register): the whole register and the encashment list. */
+export function ElRegisterPage() {
+  const [tab, setTab] = useState("register");
+  return (
+    <div>
+      <PageHeader icon={BookOpenCheck} title="EL Register" description="Earned leave for every employee, month by month, as in the company leave sheet." />
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList className="mb-2">
+          <TabsTrigger value="register">
+            <BookOpenCheck /> EL Register
+          </TabsTrigger>
+          <TabsTrigger value="encash">
+            <Banknote /> EL Encashment
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="register">
+          <ElRegisterTab />
+        </TabsContent>
+        <TabsContent value="encash">
+          <ElEncashmentTab />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
 export function ElRegisterTab() {
   const { can, company } = useAuth();
   const L = useLookups();
@@ -65,6 +92,22 @@ export function ElRegisterTab() {
   const [dept, setDept] = useState("");
   const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
+  // Summary fits the whole year on one screen; Detailed mirrors the sheet (WD / EL / CL / Paid per month).
+  const [view, setView] = useState<"summary" | "detail">(() => {
+    try {
+      return localStorage.getItem("hrms-el-view") === "detail" ? "detail" : "summary";
+    } catch {
+      return "summary";
+    }
+  });
+  const pickView = (v: "summary" | "detail") => {
+    setView(v);
+    try {
+      localStorage.setItem("hrms-el-view", v);
+    } catch {
+      /* ignore */
+    }
+  };
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState<{ entry: RegisterEntry; month: ElMonth } | null>(null);
   const [importing, setImporting] = useState(false);
@@ -164,7 +207,22 @@ export function ElRegisterTab() {
           </Field>
           <Field label="Search"><SearchInput value={search} onChange={(v) => { setSearch(v); setPage(0); }} placeholder="Name or card no" /></Field>
         </div>
-        <div className="border-b px-4 py-2"><Legend /></div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
+          <Legend />
+          <div className="inline-flex rounded-lg border bg-muted/40 p-0.5 text-xs" role="group" aria-label="Register layout">
+            {([["summary", "Summary · fits screen"], ["detail", "Detailed · WD / EL / CL / Paid"]] as const).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={view === k}
+                onClick={() => pickView(k)}
+                className={cn("rounded-md px-2.5 py-1 font-medium transition", view === k ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground")}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         {q.error ? (
           <ErrorState error={q.error} retry={() => q.refetch()} className="m-4" />
@@ -174,6 +232,7 @@ export function ElRegisterTab() {
           <EmptyState icon={FileSpreadsheet} title={`No EL register entries for ${y}`} description={canEdit ? "Import the leave sheet, or record attendance and approved leave." : undefined} />
         ) : (
           <RegisterTable
+            compact={view === "summary"}
             year={y}
             rows={visible}
             canEdit={canEdit}
@@ -201,7 +260,128 @@ export function ElRegisterTab() {
   );
 }
 
-function RegisterTable({ year, rows, canEdit, onCell, totals }: { year: number; rows: RegisterEntry[]; canEdit: boolean; onCell: (e: RegisterEntry, m: ElMonth) => void; totals: Record<"opening" | "enjoyed" | "balOpen" | "twd" | "earned" | "balance", number> }) {
+type RegisterTableProps = { year: number; rows: RegisterEntry[]; canEdit: boolean; onCell: (e: RegisterEntry, m: ElMonth) => void; totals: Record<"opening" | "enjoyed" | "balOpen" | "twd" | "earned" | "balance", number> };
+
+function RegisterTable({ compact, ...props }: RegisterTableProps & { compact: boolean }) {
+  return compact ? <SummaryTable {...props} /> : <DetailTable {...props} />;
+}
+
+/**
+ * The whole year on one screen: one cell per month (paid days, with EL / CL used marked
+ * underneath), fixed percentage columns so the table always fits its card.
+ */
+function SummaryTable({ year, rows, canEdit, onCell, totals }: RegisterTableProps) {
+  const L = useLookups();
+  // Cells clip instead of spilling, so the table never needs sideways scrolling.
+  const th = "overflow-hidden text-ellipsis border-b border-r px-1 py-1.5 text-[0.68rem] leading-tight font-semibold text-muted-foreground";
+  const td = "overflow-hidden text-ellipsis border-b border-r px-1 py-1 text-right tabular";
+  const tail: [string, string][] = [["Enjoyed", "EL enjoyed"], ["Bal open", "EL balance from opening"], ["TWD", "Total worked days"], ["Earned", "EL earned"], ["Bal EL", "Balance EL"], ["Bal CL", "Balance CL"]];
+  const months = MONTH_LABELS.map((_, i) => i + 1);
+  return (
+    <div className="scrollbar-thin max-h-[70vh] overflow-auto">
+      <table className="w-full min-w-[56rem] table-fixed border-separate border-spacing-0 text-[0.8rem]">
+        <colgroup>
+          <col style={{ width: "4%" }} />
+          <col style={{ width: "13.6%" }} />
+          <col style={{ width: "4.5%" }} />
+          <col style={{ width: "6.5%" }} />
+          {months.map((m) => (
+            <col key={m} style={{ width: "3.6%" }} />
+          ))}
+          {tail.map(([h]) => (
+            <col key={h} style={{ width: "4.7%" }} />
+          ))}
+        </colgroup>
+        <thead className="sticky top-0 z-20 bg-muted">
+          <tr>
+            <th className={cn(th, "text-left")} title="Card no / Employee ID">Card</th>
+            <th className={cn(th, "text-left")}>Name</th>
+            <th className={cn(th, "text-right")} title={`${year} opening EL`}>Open EL</th>
+            <th className={cn(th, "text-left")} title="Date of joining · date 240 working days complete">DOJ · 240</th>
+            {months.map((m) => (
+              <th key={m} className={cn(th, "text-right text-foreground")} title={`${monthName(m, year)}: paid days (WD + EL + CL)`}>
+                {MONTH_LABELS[m - 1]}
+              </th>
+            ))}
+            {tail.map(([h, full]) => (
+              <th key={h} className={cn(th, "text-right")} title={full}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const e = r.employee;
+            const el = r.el;
+            return (
+              <tr key={e.id} className="hover:[&>td]:bg-muted/40">
+                <td className={cn(td, "text-left font-mono text-[0.72rem]")}>{e.employee_code}</td>
+                <td className={cn(td, "text-left")}>
+                  <p className="truncate font-medium" title={e.full_name}>{e.full_name}</p>
+                  <p className="truncate text-[0.68rem] text-muted-foreground">{L.dept(e.department_id)}</p>
+                </td>
+                <td className={cn(td, el.opening < 0 && "text-destructive")} title={r.encashed ? `${n(r.encashed)} day(s) encashed` : undefined}>
+                  {n(el.opening)}
+                </td>
+                <td className={cn(td, "text-left text-[0.72rem]")}>
+                  <p className="truncate">{fmtDate(e.date_of_joining)}</p>
+                  {el.completes_240 && (
+                    <p className={cn("truncate text-[0.66rem]", el.eligible_240 ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400")} title={el.eligible_240 ? "Completed 240 days" : "Not yet 240 days"}>
+                      240: {fmtDate(el.completes_240)}
+                    </p>
+                  )}
+                </td>
+                {el.months.map((m) => {
+                  if (m.future) return <td key={m.month} className={cn(td, "text-muted-foreground/40")}>·</td>;
+                  const click = canEdit ? () => onCell(r, m) : undefined;
+                  const marks = [m.used_el ? `E${n(m.used_el)}` : "", m.used_cl ? `C${n(m.used_cl)}` : ""].filter(Boolean).join(" ");
+                  return (
+                    <td
+                      key={m.month}
+                      className={cn(td, SOURCE_STYLE[m.source], click && "cursor-pointer hover:bg-secondary")}
+                      onClick={click}
+                      title={`${monthName(m.month, year)} · WD ${n(m.worked_days)} · EL ${n(m.used_el)} · CL ${n(m.used_cl)} · Paid ${n(paidDays(m))}${click ? " · click to edit" : ""}`}
+                      tabIndex={click ? 0 : undefined}
+                      role={click ? "button" : undefined}
+                      onKeyDown={click ? (ev) => (ev.key === "Enter" || ev.key === " ") && (ev.preventDefault(), click()) : undefined}
+                    >
+                      <span className={cn("font-medium", paidDays(m) === 0 && "text-muted-foreground/50")}>{n(paidDays(m))}</span>
+                      {marks && <span className="block truncate text-[0.62rem] leading-none text-violet-700 dark:text-violet-300">{marks}</span>}
+                    </td>
+                  );
+                })}
+                <td className={td}>{n(el.enjoyed)}</td>
+                <td className={cn(td, el.bal_from_opening < 0 && "text-destructive")}>{n(el.bal_from_opening)}</td>
+                <td className={td}>{n(el.twd)}</td>
+                <td className={cn(td, "font-medium text-emerald-700 dark:text-emerald-400")}>{n(el.earned)}</td>
+                <td className={cn(td, "font-semibold", el.balance < 0 ? "text-destructive" : "text-brand-blue")}>{n(el.balance)}</td>
+                <td className={td} title={el.cl_adjust ? `Includes a CL adjustment of ${n(el.cl_adjust)} from the sheet` : undefined}>
+                  {el.cl_balance === null ? <span className="text-[0.68rem] text-muted-foreground">Left</span> : <span className={cn(el.cl_balance < 0 && "text-destructive")}>{n(el.cl_balance)}</span>}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+        <tfoot className="sticky bottom-0 z-10 bg-muted text-[0.72rem] font-semibold">
+          <tr>
+            <td className={td} />
+            <td className={cn(td, "text-left")}>Total</td>
+            <td className={td}>{n(totals.opening)}</td>
+            <td className={td} colSpan={13} />
+            <td className={td}>{n(totals.enjoyed)}</td>
+            <td className={td}>{n(totals.balOpen)}</td>
+            <td className={td}>{n(totals.twd)}</td>
+            <td className={td}>{n(totals.earned)}</td>
+            <td className={cn(td, totals.balance < 0 && "text-destructive")}>{n(totals.balance)}</td>
+            <td className={td} />
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  );
+}
+
+/** The sheet layout: WD / EL / CL / Paid per month (scrolls sideways on smaller screens). */
+function DetailTable({ year, rows, canEdit, onCell, totals }: RegisterTableProps) {
   const L = useLookups();
   const th = "border-b border-r px-2 py-1.5 text-[11px] font-semibold tracking-wide whitespace-nowrap text-muted-foreground uppercase";
   const td = "border-b border-r px-2 py-1.5 text-right tabular whitespace-nowrap";
