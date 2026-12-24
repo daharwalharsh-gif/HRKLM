@@ -106,7 +106,7 @@ export function Section({
         <CardHeader className={cn("flex flex-row items-center justify-between gap-3 border-b", dense ? "px-4 py-2 [.border-b]:pb-2" : "px-5 py-3.5 [.border-b]:pb-3.5")}>
           <div className="min-w-0">
             {title && <CardTitle className={cn("font-semibold", dense ? "text-sm" : "text-[15px]")}>{title}</CardTitle>}
-            {description && <CardDescription className={cn("mt-0.5 text-xs", dense && "truncate")}>{description}</CardDescription>}
+            {description && <CardDescription className={cn("mt-0.5 text-xs", dense && "truncate [@media(max-height:760px)]:hidden")}>{description}</CardDescription>}
           </div>
           {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         </CardHeader>

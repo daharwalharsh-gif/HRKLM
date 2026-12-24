@@ -168,20 +168,24 @@ export function EmployeeFormPage() {
     const x: Record<string, string> = {};
     const e = form.e;
     const email = (v?: string | null) => !v || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+    // Format checks apply to what is typed now: a value that came unchanged from the record (e.g. an
+    // imported sheet) never blocks saving an unrelated edit.
+    const was = existing.data;
+    const kept = (now: unknown, before: unknown) => editing && !!was && String(now ?? "") === String(before ?? "");
     if (!e.full_name?.trim()) x.full_name = "Full name is required";
     if (!e.gender) x.gender = "Select gender";
-    if (e.mobile && !/^\d{10}$/.test(e.mobile)) x.mobile = "Enter a 10-digit mobile number";
-    if (e.emergency_contact_phone && !/^\d{10}$/.test(e.emergency_contact_phone)) x.emergency_contact_phone = "Enter a 10-digit number";
-    if (!email(e.personal_email)) x.personal_email = "Invalid email";
-    if (!email(e.work_email)) x.work_email = "Invalid email";
+    if (e.mobile && !/^\d{10}$/.test(e.mobile) && !kept(e.mobile, was?.emp.mobile)) x.mobile = "Enter a 10-digit mobile number";
+    if (e.emergency_contact_phone && !/^\d{10}$/.test(e.emergency_contact_phone) && !kept(e.emergency_contact_phone, was?.emp.emergency_contact_phone)) x.emergency_contact_phone = "Enter a 10-digit number";
+    if (!email(e.personal_email) && !kept(e.personal_email, was?.emp.personal_email)) x.personal_email = "Invalid email";
+    if (!email(e.work_email) && !kept(e.work_email, was?.emp.work_email)) x.work_email = "Invalid email";
     if (e.date_of_birth && e.date_of_birth > todayISO()) x.date_of_birth = "Date of birth is in the future";
     if (!e.date_of_joining) x.date_of_joining = "Date of joining is required";
     if (!e.department_id) x.department_id = "Select a department";
     if (!e.designation_id) x.designation_id = "Select a designation";
     if (form.customCode && !e.employee_code?.trim()) x.employee_code = "Enter the employee ID or switch back to auto";
-    if (form.fin.aadhaar_number && !/^\d{12}$/.test(form.fin.aadhaar_number)) x.aadhaar_number = "Aadhaar must be 12 digits";
-    if (form.fin.pan_number && !/^[A-Z]{5}\d{4}[A-Z]$/.test(form.fin.pan_number)) x.pan_number = "PAN format: ABCDE1234F";
-    if (form.fin.bank_ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(form.fin.bank_ifsc)) x.bank_ifsc = "IFSC format: ABCD0123456";
+    if (form.fin.aadhaar_number && !/^\d{12}$/.test(form.fin.aadhaar_number) && !kept(form.fin.aadhaar_number, was?.fin?.aadhaar_number)) x.aadhaar_number = "Aadhaar must be 12 digits";
+    if (form.fin.pan_number && !/^[A-Z]{5}\d{4}[A-Z]$/.test(form.fin.pan_number) && !kept(form.fin.pan_number, was?.fin?.pan_number)) x.pan_number = "PAN format: ABCDE1234F";
+    if (form.fin.bank_ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(form.fin.bank_ifsc) && !kept(form.fin.bank_ifsc, was?.fin?.bank_ifsc)) x.bank_ifsc = "IFSC format: ABCD0123456";
     if (form.login.enabled && !(editing && existing.data?.emp.user_id)) {
       if (!loginEmail || !email(loginEmail)) x.login_email = "A valid login email is required";
       if (form.login.password.length < 8) x.login_password = "Password must be at least 8 characters";

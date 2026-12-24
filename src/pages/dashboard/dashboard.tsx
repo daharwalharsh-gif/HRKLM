@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   Briefcase, CakeSlice, CalendarCheck2, CalendarClock, CalendarX2, ClipboardList, Clock, Hourglass, IndianRupee, LogIn, LogOut, Megaphone, Plane,
   PartyPopper, UserCheck, UserMinus, UserPlus, Users, Wallet,
@@ -196,7 +196,7 @@ function AdminDashboard() {
     // One screen on laptops and desktops, like a Power BI report: title bar, KPI strip and two
     // rows of panels sharing the remaining height (100dvh − header 4rem − page padding 3rem).
     // Phones and tablets scroll as usual.
-    <div className="flex flex-col gap-3 lg:h-[calc(100dvh-7rem)] lg:min-h-[36rem]">
+    <div className="flex flex-col gap-3 lg:h-[calc(100dvh-7rem)] lg:min-h-[30rem]">
       <div className="bg-hero flex shrink-0 flex-col gap-2 rounded-xl px-4 py-2 text-white shadow-md shadow-blue-900/15 md:flex-row md:items-center md:justify-between">
         <div className="min-w-0">
           <h1 className="truncate text-base font-semibold tracking-tight">
@@ -232,14 +232,14 @@ function AdminDashboard() {
         </div>
       </div>
 
-      <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 2xl:grid-cols-10">
-        <KpiTile label="Total employees" value={m.total} icon={Users} tone="navy" hint={`${m.total - m.active} inactive / exited`} onClick={() => nav("/employees")} />
-        <KpiTile label="Active employees" value={m.active} icon={UserCheck} tone="green" hint="Active, probation & notice" onClick={() => nav("/employees?status=current")} />
-        <KpiTile label="Present today" value={m.present} icon={CalendarCheck2} tone="blue" hint={m.isOff ? "Holiday / week off" : `${attPct}% attendance`} onClick={() => nav("/attendance")} />
-        <KpiTile label="Absent today" value={m.absent} icon={CalendarX2} tone="red" hint={m.notIn ? `${m.notIn} not checked in yet` : "Marked absent"} onClick={() => nav("/attendance")} />
-        <KpiTile label="On leave" value={m.onLeave} icon={Plane} tone="violet" hint="Approved leave today" onClick={() => nav("/leave")} />
-        <KpiTile label="New joiners" value={m.joiners.length} icon={UserPlus} tone="cyan" hint={fmtMonth(today, true)} onClick={() => nav("/employees")} />
-        <KpiTile label="Resigned / exited" value={m.resigned.length} icon={UserMinus} tone="slate" hint={`Since 1 Jan ${today.slice(0, 4)}`} onClick={() => nav(can("exit", "view") ? "/exit" : "/employees")} />
+      <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-10">
+        <KpiTile label="Total employees" value={m.total} icon={Users} tone="navy" hint={`${m.total - m.active} inactive / exited`} onClick={() => nav("/employees")} short={`${m.total - m.active} exited`} />
+        <KpiTile label="Active employees" value={m.active} icon={UserCheck} tone="green" hint="Active, probation & notice" short="Incl. probation" onClick={() => nav("/employees?status=current")} />
+        <KpiTile label="Present today" value={m.present} icon={CalendarCheck2} tone="blue" hint={m.isOff ? "Holiday / week off" : `${attPct}% attendance`} short={m.isOff ? "Holiday" : `${attPct}%`} onClick={() => nav("/attendance")} />
+        <KpiTile label="Absent today" value={m.absent} icon={CalendarX2} tone="red" hint={m.notIn ? `${m.notIn} not checked in yet` : "Marked absent"} short={m.notIn ? `${m.notIn} not in yet` : "Marked"} onClick={() => nav("/attendance")} />
+        <KpiTile label="On leave" value={m.onLeave} icon={Plane} tone="violet" hint="Approved leave today" short="Approved" onClick={() => nav("/leave")} />
+        <KpiTile label="New joiners" value={m.joiners.length} icon={UserPlus} tone="cyan" hint={fmtMonth(today, true)} short={fmtMonth(today)} onClick={() => nav("/employees")} />
+        <KpiTile label="Resigned / exited" value={m.resigned.length} icon={UserMinus} tone="slate" hint={`Since 1 Jan ${today.slice(0, 4)}`} short={`In ${today.slice(0, 4)}`} onClick={() => nav(can("exit", "view") ? "/exit" : "/employees")} />
         {can("payroll", "view") ? (
           <KpiTile
             label="Monthly payroll"
@@ -247,19 +247,21 @@ function AdminDashboard() {
             icon={IndianRupee}
             tone="green"
             hint={m.latestRun ? `${fmtMonth(m.latestRun.month)} · net ${m.latestRun.status}` : "Current salary structures"}
+            short={m.latestRun ? `${fmtMonth(m.latestRun.month)} run` : "Salary structures"}
             onClick={() => nav("/payroll")}
           />
         ) : (
           <KpiTile label="Departments" value={m.dept.length} icon={Briefcase} tone="green" hint="With active employees" />
         )}
-        <KpiTile label="Pending leave approvals" value={m.pendingLeaves} icon={Hourglass} tone="amber" hint="Manager + HR queue" onClick={() => nav("/leave")} />
-        <KpiTile label="Pending tasks" value={m.pendingTasks} icon={ClipboardList} tone="blue" hint={m.overdueTasks ? `${m.overdueTasks} overdue` : "None overdue"} onClick={() => nav("/tasks")} />
+        <KpiTile label="Pending leave approvals" value={m.pendingLeaves} icon={Hourglass} tone="amber" hint="Manager + HR queue" short="Manager + HR" onClick={() => nav("/leave")} />
+        <KpiTile label="Pending tasks" value={m.pendingTasks} icon={ClipboardList} tone="blue" hint={m.overdueTasks ? `${m.overdueTasks} overdue` : "None overdue"} short={m.overdueTasks ? `${m.overdueTasks} overdue` : "On time"} onClick={() => nav("/tasks")} />
       </div>
 
-      <div className="grid min-h-0 flex-1 gap-3 md:grid-cols-2 lg:grid-cols-3 lg:grid-rows-2">
+      <div className="grid min-h-0 flex-1 gap-3 md:grid-cols-2 lg:grid-cols-3 lg:grid-rows-[minmax(8rem,1fr)_minmax(8rem,1fr)]">
         <ChartCard
           fill
           dense
+          className="lg:row-span-2"
           title="Department-wise employees"
           description="Active headcount by department"
           table={{ columns: ["Department", "Employees"], rows: m.dept.map((d) => [d.name, d.count]) }}
@@ -267,12 +269,12 @@ function AdminDashboard() {
           {m.dept.length ? (
             <div className="h-64 lg:h-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={m.dept} layout="vertical" margin={{ left: 0, right: 28, top: 0, bottom: 0 }} barCategoryGap="18%">
+                <BarChart data={m.dept} layout="vertical" margin={{ left: 0, right: 30, top: 0, bottom: 0 }} barCategoryGap="24%">
                   <CartesianGrid horizontal={false} stroke="var(--chart-grid)" />
                   <XAxis type="number" hide allowDecimals={false} />
-                  <YAxis type="category" dataKey="name" width={92} interval={0} tick={{ ...AXIS, fontSize: 10.5, fill: "var(--foreground)" }} axisLine={false} tickLine={false} />
+                  <YAxis type="category" dataKey="name" width={96} interval={0} tick={{ ...AXIS, fontSize: 11, fill: "var(--foreground)" }} axisLine={false} tickLine={false} />
                   <Tooltip cursor={{ fill: "var(--muted)", opacity: 0.6 }} content={(p) => <ChartTooltip {...(p as object)} format={(v) => `${v} employees`} />} />
-                  <Bar dataKey="count" name="Employees" fill="var(--brand-blue)" radius={[0, 4, 4, 0]} maxBarSize={14} label={{ position: "right", fontSize: 10.5, fill: "var(--muted-foreground)" }} />
+                  <Bar dataKey="count" name="Employees" fill="var(--brand-blue)" radius={[0, 4, 4, 0]} maxBarSize={20} label={{ position: "right", fontSize: 11, fill: "var(--muted-foreground)" }} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -288,6 +290,9 @@ function AdminDashboard() {
           description="Share of marked working days attended (half day = ½)"
           table={{ columns: ["Month", "Attendance %", "Records"], rows: m.trend.map((t) => [fmtMonth(t.month, true), t.rate == null ? "No data" : `${t.rate}%`, t.records]) }}
         >
+          {m.trend.every((t) => t.rate == null) ? (
+            <EmptyState icon={CalendarCheck2} title="No attendance recorded yet" description="Mark or import attendance; the monthly trend appears here." className="py-4" />
+          ) : (
           <div className="h-56 lg:h-full">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={m.trend} margin={{ left: -14, right: 10, top: 6, bottom: 0 }}>
@@ -299,12 +304,13 @@ function AdminDashboard() {
                 </defs>
                 <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
                 <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} />
-                <YAxis domain={[0, 100]} tick={AXIS} axisLine={false} tickLine={false} tickFormatter={(v) => `${v}%`} />
+                <YAxis domain={[0, 100]} ticks={[0, 50, 100]} tick={AXIS} axisLine={false} tickLine={false} tickFormatter={(v) => `${v}%`} />
                 <Tooltip cursor={{ stroke: "var(--muted-foreground)", strokeDasharray: "3 3" }} content={(p) => <ChartTooltip {...(p as object)} format={(v) => `${v}%`} />} />
                 <Area type="monotone" dataKey="rate" name="Attendance" stroke="var(--brand-blue)" strokeWidth={2} fill="url(#attFill)" dot={{ r: 3, strokeWidth: 2, fill: "var(--card)" }} activeDot={{ r: 5 }} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
+          )}
         </ChartCard>
 
         <ChartCard
@@ -325,7 +331,7 @@ function AdminDashboard() {
                 </defs>
                 <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
                 <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={14} />
-                <YAxis allowDecimals={false} tick={AXIS} axisLine={false} tickLine={false} />
+                <YAxis allowDecimals={false} tickCount={3} domain={[(min: number) => Math.max(0, Math.floor(min * 0.9)), (max: number) => Math.ceil(max * 1.05)]} tick={AXIS} axisLine={false} tickLine={false} />
                 <Tooltip cursor={{ stroke: "var(--muted-foreground)", strokeDasharray: "3 3" }} content={(p) => <ChartTooltip {...(p as object)} />} />
                 <Area type="monotone" dataKey="headcount" name="Headcount" stroke="var(--brand-blue)" strokeWidth={2} fill="url(#hcFill)" />
               </AreaChart>
@@ -338,6 +344,12 @@ function AdminDashboard() {
           dense
           title="Joiners vs leavers"
           description="Per month, last 12 months"
+          actions={
+            <span className="flex items-center gap-2.5 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1"><span className="size-2.5 rounded-sm" style={{ background: "var(--series-1)" }} /> Joiners</span>
+              <span className="inline-flex items-center gap-1"><span className="size-2.5 rounded-sm" style={{ background: "var(--series-2)" }} /> Leavers</span>
+            </span>
+          }
           table={{ columns: ["Month", "Joiners", "Leavers"], rows: m.growth.map((g) => [fmtMonth(g.month, true), g.joiners, g.leavers]) }}
         >
           <div className="h-56 lg:h-full">
@@ -345,9 +357,8 @@ function AdminDashboard() {
               <BarChart data={m.growth} margin={{ left: -22, right: 8, top: 6, bottom: 0 }} barGap={2}>
                 <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
                 <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={14} />
-                <YAxis allowDecimals={false} tick={AXIS} axisLine={false} tickLine={false} />
+                <YAxis allowDecimals={false} tickCount={3} tick={AXIS} axisLine={false} tickLine={false} />
                 <Tooltip cursor={{ fill: "var(--muted)", opacity: 0.6 }} content={(p) => <ChartTooltip {...(p as object)} />} />
-                <Legend iconType="square" iconSize={8} verticalAlign="top" align="right" height={18} wrapperStyle={{ fontSize: 11, color: "var(--muted-foreground)" }} />
                 <Bar dataKey="joiners" name="Joiners" fill="var(--series-1)" radius={[3, 3, 0, 0]} maxBarSize={10} />
                 <Bar dataKey="leavers" name="Leavers" fill="var(--series-2)" radius={[3, 3, 0, 0]} maxBarSize={10} />
               </BarChart>
@@ -355,11 +366,7 @@ function AdminDashboard() {
           </div>
         </ChartCard>
 
-        <Section fill dense title="Today at a glance" description={fmtDate(today, "long")} contentClassName="scrollbar-thin max-h-80 overflow-auto p-0 lg:max-h-none">
-          <TodayList data={m} />
-        </Section>
-
-        <FeedCard audit={q.data.audit} celebrations={m.celebrations} announcements={q.data.ann} canAudit={can("audit", "view")} companyName={company?.name} />
+        <FeedCard today={<TodayList data={m} />} todayCount={m.onLeaveIds.size + m.todayAtt.filter((a) => (a.late_minutes ?? 0) > 0).length} audit={q.data.audit} celebrations={m.celebrations} announcements={q.data.ann} canAudit={can("audit", "view")} companyName={company?.name} />
       </div>
     </div>
   );
@@ -372,6 +379,7 @@ function KpiTile({
   icon: I,
   tone,
   hint,
+  short,
   onClick,
 }: {
   label: string;
@@ -379,6 +387,8 @@ function KpiTile({
   icon: ComponentType<{ className?: string }>;
   tone: keyof typeof STAT_TONES;
   hint?: string;
+  /** Short hint shown on the tile (the full hint is the tooltip). */
+  short?: string;
   onClick?: () => void;
 }) {
   return (
@@ -392,13 +402,17 @@ function KpiTile({
         onClick && "hover:border-brand-blue/40 hover:shadow-sm",
       )}
     >
-      <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br", STAT_TONES[tone])}>
+      <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br xl:hidden 2xl:flex", STAT_TONES[tone])}>
         <I className="size-4" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-[0.72rem] leading-tight font-medium text-muted-foreground">{label}</span>
+        <span className="line-clamp-2 text-[0.72rem] leading-tight font-medium text-muted-foreground">{label}</span>
         <span className="block text-lg leading-snug font-semibold tracking-tight tabular">{value}</span>
-        {hint && <span className="block truncate text-[0.7rem] leading-tight text-muted-foreground">{hint}</span>}
+        {hint && (
+          <span className="block truncate text-[0.7rem] leading-tight text-muted-foreground">
+            {short ?? hint}
+          </span>
+        )}
       </span>
     </button>
   );
@@ -472,16 +486,20 @@ function TodayList({ data }: { data: { todayAtt: Attendance[]; onLeaveIds: Set<s
   );
 }
 
-type FeedTab = "activity" | "celebrations" | "news";
+type FeedTab = "today" | "activity" | "celebrations" | "news";
 
 /** Recent activity, celebrations and announcements in one card (switchable), so the dashboard stays one screen. */
 function FeedCard({
+  today: todayContent,
+  todayCount,
   audit,
   celebrations,
   announcements,
   canAudit,
   companyName,
 }: {
+  today: ReactNode;
+  todayCount: number;
   audit: AuditLog[];
   celebrations: { e: DirectoryEntry; date: string; kind: "birthday" | "anniversary"; years: number }[];
   announcements: { id: string; title: string; body: string; priority: string; is_pinned: boolean; published_at: string; expires_at: string | null }[];
@@ -490,9 +508,10 @@ function FeedCard({
 }) {
   const L = useLookups();
   const today = todayISO();
-  const [tab, setTab] = useState<FeedTab>("activity");
+  const [tab, setTab] = useState<FeedTab>("today");
   const news = announcements.filter((a) => !a.expires_at || a.expires_at >= today).sort((a, b) => Number(b.is_pinned) - Number(a.is_pinned));
   const tabs: { key: FeedTab; label: string; n: number }[] = [
+    { key: "today", label: "Today", n: todayCount },
     { key: "activity", label: "Activity", n: audit.length },
     { key: "celebrations", label: "Celebrations", n: celebrations.length },
     { key: "news", label: "News", n: news.length },
@@ -531,6 +550,7 @@ function FeedCard({
       }
       contentClassName="scrollbar-thin max-h-80 overflow-auto p-0 lg:max-h-none"
     >
+      {tab === "today" && todayContent}
       {tab === "activity" &&
         (audit.length ? (
           <ul className="divide-y">

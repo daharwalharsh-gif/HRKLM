@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Shift } from "@/data/types";
 import { DEFAULT_COMPANY_SETTINGS } from "./constants";
-import { computeWork, countLeaveDays, summarizeMonth, weeklyOffsFor } from "./attendance";
+import { attendanceRate, computeWork, countLeaveDays, emptyTally, reportCell, summarizeMonth, tallyDay, weekStart, weeklyOffsFor } from "./attendance";
 
 const settings = DEFAULT_COMPANY_SETTINGS;
 const shift = {
@@ -95,5 +95,38 @@ describe("countLeaveDays", () => {
     expect(countLeaveDays("2026-02-13", "2026-02-17", [0], new Set(["2026-02-16"]))).toBe(3); // 13,14,17
     expect(countLeaveDays("2026-02-13", "2026-02-13", [0], new Set(), true)).toBe(0.5);
     expect(countLeaveDays("2026-02-13", "2026-02-12", [0], new Set())).toBe(0);
+  });
+});
+
+describe("daily / weekly report rules", () => {
+  it("finds the Monday of a week", () => {
+    expect(weekStart("2026-12-24")).toBe("2026-12-21"); // Thursday
+    expect(weekStart("2026-12-21")).toBe("2026-12-21"); // Monday
+    expect(weekStart("2026-12-27")).toBe("2026-12-21"); // Sunday belongs to the week before
+  });
+
+  it("classifies a day: record, holiday, week off, upcoming, not marked, not employed", () => {
+    const e = { date_of_joining: "2026-01-10", date_of_exit: null };
+    const hol = new Set(["2026-01-26"]);
+    expect(reportCell(e, "2026-01-05", undefined, hol, [0], "2026-02-01")).toBe("not_employed");
+    expect(reportCell(e, "2026-01-12", { status: "present" }, hol, [0], "2026-02-01")).toBe("present");
+    expect(reportCell(e, "2026-01-26", undefined, hol, [0], "2026-02-01")).toBe("holiday");
+    expect(reportCell(e, "2026-01-18", undefined, hol, [0], "2026-02-01")).toBe("week_off"); // Sunday
+    expect(reportCell(e, "2026-01-13", undefined, hol, [0], "2026-02-01")).toBe("not_marked");
+    expect(reportCell(e, "2026-02-03", undefined, hol, [0], "2026-02-01")).toBe("upcoming");
+  });
+
+  it("tallies days and computes attendance % with half days and leave excluded", () => {
+    const t = emptyTally();
+    tallyDay(t, "present", { late_minutes: 12, work_minutes: 480 });
+    tallyDay(t, "half_day", { late_minutes: 0, work_minutes: 240 });
+    tallyDay(t, "absent");
+    tallyDay(t, "on_leave");
+    tallyDay(t, "not_marked");
+    tallyDay(t, "week_off");
+    tallyDay(t, "upcoming");
+    expect(t).toMatchObject({ working: 5, present: 1, half: 1, absent: 1, leave: 1, notMarked: 1, late: 1, minutes: 720 });
+    expect(attendanceRate(t)).toBe(37.5); // (1 + ½) ÷ (5 − 1 on leave)
+    expect(attendanceRate(emptyTally())).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 /** Pure attendance rules: working hours, late marks and monthly summaries (feeds payroll). */
 import type { Attendance, AttendanceStatus, CompanySettings, Shift } from "@/data/types";
-import { daysInMonth, eachDay, monthEnd, monthStart, weekday } from "./format";
+import { addDays, daysInMonth, eachDay, monthEnd, monthStart, weekday } from "./format";
 
 export interface WorkResult {
   work_minutes: number;
@@ -183,4 +183,56 @@ export function countLeaveDays(from: string, to: string, weeklyOffs: number[], h
   if (to < from) return 0;
   if (halfDay) return 0.5;
   return eachDay(from, to).filter((d) => !weeklyOffs.includes(weekday(d)) && !holidays.has(d)).length;
+}
+
+/* ------------------------------------------------------------------ */
+/* Daily / weekly attendance reports                                    */
+/* ------------------------------------------------------------------ */
+
+/** A day for one employee in reports: a recorded status, or why there is none. */
+export type ReportCell = AttendanceStatus | "not_marked" | "upcoming" | "not_employed";
+
+/** Monday of the week that contains `d`. */
+export const weekStart = (d: string) => addDays(d, -((weekday(d) + 6) % 7));
+
+/** What a day means for one employee (unrecorded working days are "not_marked", not absent). */
+export function reportCell(e: { date_of_joining: string | null; date_of_exit: string | null }, d: string, rec: Pick<Attendance, "status"> | undefined, holidays: Set<string>, offs: number[], today: string): ReportCell {
+  if ((e.date_of_joining && d < e.date_of_joining) || (e.date_of_exit && d > e.date_of_exit)) return "not_employed";
+  if (rec) return rec.status;
+  if (holidays.has(d)) return "holiday";
+  if (offs.includes(weekday(d))) return "week_off";
+  if (d > today) return "upcoming";
+  return "not_marked";
+}
+
+export interface Tally {
+  employees: number;
+  working: number;
+  present: number;
+  half: number;
+  absent: number;
+  leave: number;
+  late: number;
+  notMarked: number;
+  minutes: number;
+}
+export const emptyTally = (): Tally => ({ employees: 0, working: 0, present: 0, half: 0, absent: 0, leave: 0, late: 0, notMarked: 0, minutes: 0 });
+
+/** Count one employee-day into a tally. */
+export function tallyDay(t: Tally, c: ReportCell, rec?: Pick<Attendance, "late_minutes" | "work_minutes">) {
+  if (c === "not_employed" || c === "upcoming") return;
+  if (c !== "holiday" && c !== "week_off") t.working++;
+  if (c === "present") t.present++;
+  if (c === "half_day") t.half++;
+  if (c === "absent") t.absent++;
+  if (c === "on_leave") t.leave++;
+  if (c === "not_marked") t.notMarked++;
+  if ((rec?.late_minutes ?? 0) > 0) t.late++;
+  t.minutes += rec?.work_minutes ?? 0;
+}
+
+/** Attended share of working days (half day = ½), leave excluded from the base; null when there is no base. */
+export function attendanceRate(t: Pick<Tally, "working" | "leave" | "present" | "half">): number | null {
+  const base = t.working - t.leave;
+  return base > 0 ? Math.round(((t.present + t.half / 2) / base) * 1000) / 10 : null;
 }

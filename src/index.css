@@ -181,6 +181,12 @@
   }
 }
 
+/* Charts take focus for keyboard users (Recharts accessibility layer); no box after a mouse click. */
+.recharts-wrapper:focus:not(:focus-visible),
+.recharts-wrapper *:focus:not(:focus-visible) {
+  outline: none;
+}
+
 @layer utilities {
   .scrollbar-thin {
     scrollbar-width: thin;

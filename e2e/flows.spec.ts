@@ -199,3 +199,24 @@ test("EL register: recalculate balances, encash excess EL", async ({ page }) => 
   await expect(page.getByText(/Earned leave/i).first()).toBeVisible();
   expect(errors, errors.join("\n")).toEqual([]);
 });
+
+test("attendance reports: daily and weekly", async ({ page }) => {
+  const errors = watchErrors(page);
+  await resetDemo(page);
+  await login(page, "hr@klm.demo");
+  await page.goto("/attendance");
+  await settle(page);
+  await page.getByRole("tab", { name: /Reports/ }).click();
+  await expect(page.getByText(/Daily attendance report/)).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Total", exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: /Weekly report/ }).click();
+  await page.getByRole("button", { name: "Previous week" }).click();
+  await expect(page.getByText(/Weekly attendance report/)).toBeVisible();
+  await expect(page.getByText("Attendance by day")).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: /^Export/ }).first().click();
+  await page.getByRole("menuitem", { name: /Excel/ }).click();
+  expect((await download).suggestedFilename()).toMatch(/^attendance-weekly-.*\.xlsx$/);
+  await page.screenshot({ path: `${SHOTS}/attendance_weekly.png`, fullPage: true });
+  expect(errors, errors.join("\n")).toEqual([]);
+});

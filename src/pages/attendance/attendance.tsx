@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, CalendarCheck2, CalendarDays, CheckCheck, ClipboardList, Clock, Download, FileUp, Lock, Pencil, Save, Trash2, Upload, UserCheck, UserMinus, UserX, Users,
+  AlertTriangle, BarChart3, CalendarCheck2, CalendarDays, CheckCheck, ClipboardList, Clock, Download, FileUp, Lock, Pencil, Save, Trash2, Upload, UserCheck, UserMinus, UserX, Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,28 +26,14 @@ import { formatEmployeeCode, parseDate } from "@/lib/import-map";
 import { exportTablePdf } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
 import { deleteAttendance, markAttendance, type MarkRow } from "@/services/attendance";
+import { AttendanceReports } from "./attendance-reports";
+import { CELL_STYLE, timeOf } from "./shared";
 
 /* ------------------------------------------------------------------ */
 /* helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-export const timeOf = (ts: string | null | undefined) => {
-  if (!ts) return "";
-  const d = new Date(ts);
-  if (isNaN(d.getTime())) return "";
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-};
-
-export const CELL_STYLE: Record<string, string> = {
-  present: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300",
-  absent: "bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300",
-  half_day: "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300",
-  on_leave: "bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300",
-  holiday: "bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300",
-  week_off: "bg-slate-100 text-slate-500 dark:bg-slate-500/15 dark:text-slate-400",
-  upcoming: "text-muted-foreground/50",
-  not_employed: "text-muted-foreground/30",
-};
+export { CELL_STYLE, timeOf };
 
 const STATUS_OPTIONS = ATTENDANCE_STATUSES.map((o) => ({ value: o.value, label: `${ATTENDANCE_CODES[o.value]} · ${o.label}` }));
 
@@ -73,16 +59,18 @@ export function AttendancePage() {
   const [tab, setTab] = useState("daily");
   return (
     <div>
-      <PageHeader icon={CalendarCheck2} title="Attendance Management" description="Daily register, monthly summary, imports and raw records — locked months feed payroll." />
+      <PageHeader icon={CalendarCheck2} title="Attendance Management" description="Daily register, monthly summary, daily & weekly reports, imports and raw records — locked months feed payroll." />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="mb-2 flex h-auto w-full flex-wrap justify-start gap-1 sm:w-fit">
           <TabsTrigger value="daily"><ClipboardList /> Daily register</TabsTrigger>
           <TabsTrigger value="monthly"><CalendarDays /> Monthly register</TabsTrigger>
+          <TabsTrigger value="reports"><BarChart3 /> Reports</TabsTrigger>
           {canEdit && <TabsTrigger value="import"><Upload /> Import</TabsTrigger>}
           <TabsTrigger value="records"><Clock /> Records</TabsTrigger>
         </TabsList>
         <TabsContent value="daily"><DailyRegister canEdit={canEdit} /></TabsContent>
         <TabsContent value="monthly"><MonthlyRegister /></TabsContent>
+        <TabsContent value="reports"><AttendanceReports /></TabsContent>
         {canEdit && <TabsContent value="import"><ImportAttendance onDone={() => setTab("records")} /></TabsContent>}
         <TabsContent value="records"><Records canEdit={canEdit} canDelete={can("attendance", "delete")} /></TabsContent>
       </Tabs>
