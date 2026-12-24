@@ -63,7 +63,7 @@ function CreateLoginDialog({ open, onOpenChange, roles }: { open: boolean; onOpe
     async () => {
       const email = form.email.trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Enter a valid email address");
-      if (form.password.length < 6) throw new Error("Password must be at least 6 characters");
+      if (form.password.length < 8) throw new Error("Password must be at least 8 characters");
       if (!form.role_id) throw new Error("Select a role");
       if (linkEmployee) {
         const e = L.emp(employeeId);
@@ -293,10 +293,10 @@ function UsersTab({ users, roles, loading, error, refetch }: { users: AppUser[];
         onOpenChange={(o) => !o && setPwFor(null)}
         title={`Reset password – ${pwFor?.full_name ?? ""}`}
         initial={{ password: "" }}
-        fields={[{ name: "password", label: "New password", type: "text", required: true, span: 2, hint: "At least 6 characters. Share it securely." }]}
+        fields={[{ name: "password", label: "New password", type: "text", required: true, span: 2, hint: "At least 8 characters. Share it securely." }]}
         onSubmit={async (v) => {
-          if (String(v.password).length < 6) {
-            toast.error("Use at least 6 characters");
+          if (String(v.password).length < 8) {
+            toast.error("Use at least 8 characters");
             throw new Error("short");
           }
           await resetPw.mutateAsync({ u: pwFor!, password: v.password });

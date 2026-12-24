@@ -184,7 +184,7 @@ export function EmployeeFormPage() {
     if (form.fin.bank_ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(form.fin.bank_ifsc)) x.bank_ifsc = "IFSC format: ABCD0123456";
     if (form.login.enabled && !(editing && existing.data?.emp.user_id)) {
       if (!loginEmail || !email(loginEmail)) x.login_email = "A valid login email is required";
-      if (form.login.password.length < 6) x.login_password = "Password must be at least 6 characters";
+      if (form.login.password.length < 8) x.login_password = "Password must be at least 8 characters";
       if (!form.login.role_id) x.login_role = "Select a role";
     }
     return x;

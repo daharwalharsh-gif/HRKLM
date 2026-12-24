@@ -80,8 +80,8 @@ function UserMenu() {
           { name: "confirm", label: "Confirm password", type: "password", required: true, span: 2 },
         ]}
         onSubmit={async (v) => {
-          if (String(v.password).length < 6) {
-            toast.error("Use at least 6 characters");
+          if (String(v.password).length < 8) {
+            toast.error("Use at least 8 characters");
             throw new Error("short");
           }
           if (v.password !== v.confirm) {

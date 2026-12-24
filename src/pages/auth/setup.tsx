@@ -62,7 +62,7 @@ export function SetupPage() {
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="pw">Password</Label>
-              <Input id="pw" type="password" minLength={6} required value={form.password} onChange={set("password")} />
+              <Input id="pw" type="password" minLength={8} required value={form.password} onChange={set("password")} />
             </div>
           </>
         )}
