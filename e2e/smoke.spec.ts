@@ -3,7 +3,7 @@
  * Screenshots land in e2e/screenshots for visual review.
  */
 import { expect, test } from "@playwright/test";
-import { login, SHOTS, settle, watchErrors } from "./helpers";
+import { login, resetDemo, SHOTS, settle, watchErrors } from "./helpers";
 
 const ADMIN_ROUTES = [
   "/", "/employees", "/employees/new", "/attendance", "/leave", "/shifts", "/payroll", "/performance", "/tasks", "/documents",
@@ -12,15 +12,7 @@ const ADMIN_ROUTES = [
 const SELF_ROUTES = ["/", "/me/profile", "/me/attendance", "/me/leave", "/me/payslips", "/me/tasks", "/me/documents", "/me/expenses", "/me/tickets", "/me/performance", "/me/holidays", "/me/exit"];
 
 test.beforeEach(async ({ page }) => {
-  // fresh demo database for every test
-  await page.goto("/login");
-  await page.evaluate(async () => {
-    localStorage.clear();
-    await new Promise<void>((res) => {
-      const r = indexedDB.deleteDatabase("klm-hrms-local");
-      r.onsuccess = r.onerror = r.onblocked = () => res();
-    });
-  });
+  await resetDemo(page); // fresh demo database for every test
 });
 
 for (const [who, email, routes] of [

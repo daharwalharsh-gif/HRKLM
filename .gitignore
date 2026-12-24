@@ -7,7 +7,7 @@ dist-ssr
 !.env.example
 
 # Real employee data (contains PII: Aadhaar, PAN, bank details) — never commit
-data/
+/data/
 
 # Test output
 test-results/
@@ -22,3 +22,6 @@ supabase/.temp/
 
 # Local tool settings
 .claude/
+
+# Hostinger server bundle (built on deploy)
+server-dist/

@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { db, dataMode } from "@/data";
 import { useAuth } from "@/hooks/use-auth";
 
-/** First-run: create the company workspace and the Super Admin (Supabase mode). */
+/** First-run: create the company workspace and the Super Admin (Supabase mode; the Hostinger server sets itself up). */
 export function SetupPage() {
   const { status, reload } = useAuth();
   const nav = useNavigate();
@@ -15,7 +15,7 @@ export function SetupPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (dataMode === "local") return <Navigate to="/login" replace />;
+  if (dataMode !== "supabase") return <Navigate to="/login" replace />;
   if (status === "ready") return <Navigate to="/" replace />;
   const signedIn = status === "needs_setup";
 

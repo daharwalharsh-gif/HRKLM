@@ -938,6 +938,22 @@ function DataTab() {
     }
   };
 
+  if (dataMode === "api")
+    return (
+      <Section title="Data & backup" description="Connected to the company database (MySQL on Hostinger)">
+        <div className="space-y-3 text-sm text-muted-foreground">
+          <p>
+            Every record is stored in the MySQL database of your Hostinger plan, and uploaded documents on its disk. Access is checked on the server for every request
+            using the roles and permissions above.
+          </p>
+          <p>
+            Hostinger keeps automatic backups (hPanel → Files → Backups). Employee data can also be exported any time from Employee Management → Export Excel, and every
+            report offers Excel/PDF export.
+          </p>
+        </div>
+      </Section>
+    );
+
   if (dataMode !== "local" || !local)
     return (
       <Section title="Data & backup" description="Connected to Supabase (PostgreSQL)">

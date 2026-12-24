@@ -5,23 +5,12 @@
  *  3. HR approves the leave; balance/attendance/profile reflect it.
  *  4. Excel import of a synthetic employee master.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import * as XLSX from "xlsx";
-import { login, logout, pick, settle, SHOTS, watchErrors } from "./helpers";
+import { login, logout, pick, resetDemo, settle, SHOTS, watchErrors } from "./helpers";
 
 const NAME = "Test Onboard Kumar";
 const LOGIN = "onboard.test@klm.demo";
-
-async function resetDemo(page: Page) {
-  await page.goto("/login");
-  await page.evaluate(async () => {
-    localStorage.clear();
-    await new Promise<void>((res) => {
-      const r = indexedDB.deleteDatabase("klm-hrms-local");
-      r.onsuccess = r.onerror = r.onblocked = () => res();
-    });
-  });
-}
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 

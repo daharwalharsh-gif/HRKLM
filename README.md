@@ -31,7 +31,42 @@ Without Supabase credentials the app runs on a **built-in demo backend**. That b
 
 Settings → Data can reset the demo, start an empty company, or back up and restore the demo database.
 
-## Going live (Supabase)
+## Going live on Hostinger (Node.js + MySQL) — current production setup
+
+The app ships with its own server (`server/`): Express serves the built front end and an `/api` that runs the same rules as the database layer (permissions per role, company isolation, self-service guards, numbering, audit log) on top of the plan's **MySQL / MariaDB** database. Uploaded documents are stored on the hosting disk in `~/klm-hrms-files`, outside the app folder, so redeploys never touch them.
+
+Hostinger build settings (Websites → the site → Node.js):
+
+| Setting | Value |
+|---|---|
+| Framework | Express |
+| Node.js | 22 |
+| Build command | `npm run build:hostinger` (front end in API mode + server bundle) |
+| Entry file | `server-dist/index.mjs` |
+| Source | GitHub `main` branch: every push redeploys |
+
+Environment variables (Node.js → Environment variables):
+
+| Variable | Purpose |
+|---|---|
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Written by Hostinger when the database is created for the website |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | Used once, on the very first start, to create the administrator login. Change that password after signing in |
+| `SESSION_SECRET` | Optional. Generated and kept in the database when absent |
+| `FILES_DIR` | Optional. Where uploads go (default `~/klm-hrms-files`) |
+
+On first start the server creates its tables, then an empty KLM company with roles, permissions, departments, designations, shifts, leave types, holidays and workflows, plus the administrator login. Add employees through **Employee Management → Import Excel** (your employee master) and **Leave → EL Register → Import register**.
+
+Security notes: passwords are stored as scrypt hashes; the session is an HttpOnly cookie that becomes invalid when the password changes; every state-changing request needs an `x-klm-hrms` header, so other sites cannot forge requests; uploaded HTML/SVG/Office files are always served as sandboxed downloads.
+
+Run the same thing locally against any MySQL / MariaDB:
+
+```bash
+npm run build:hostinger
+DB_HOST=127.0.0.1 DB_PORT=3306 DB_USER=… DB_PASSWORD=… DB_NAME=klm_hrms \
+ADMIN_EMAIL=admin@klm.local ADMIN_PASSWORD='choose-a-strong-one' npm start   # http://localhost:3000
+```
+
+## Going live (Supabase, alternative)
 
 1. Follow [supabase/README.md](supabase/README.md): create the project, apply the 5 migrations, deploy the `admin-users` Edge Function, then create the company from the app's first-run screen.
 2. Copy `.env.example` to `.env` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
@@ -130,6 +165,7 @@ npm run typecheck    # TypeScript
 npm test             # unit tests (payroll, attendance, import mapping, RLS rules)
 npm run test:sql     # applies the migrations to an in-process Postgres (PGlite) and runs 100+ RLS/trigger assertions
 npm run test:e2e     # Playwright on a production build with the demo backend (uses installed Chrome)
+npx playwright test -c playwright.api.config.ts   # same suite against the Node.js server + a MySQL/MariaDB test database (KLM_E2E_DB_* env)
 npm run build        # production build
 ```
 
@@ -142,6 +178,7 @@ src/
   components/       shadcn/ui + shared building blocks (DataTable, forms, charts, layout)
 supabase/           migrations, Edge Function, deployment guide
 e2e/                Playwright smoke + business-flow tests
+server/             Hostinger server: Express API + MySQL store, reusing src/data/local/engine.ts
 ```
 
 Business logic lives once in `src/services` and runs on either backend. The database enforces security, so a crafted API call cannot bypass the rules the UI applies.

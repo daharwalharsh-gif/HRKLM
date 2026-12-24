@@ -1,6 +1,28 @@
 import { expect, type Page } from "@playwright/test";
 
-export const SHOTS = "e2e/screenshots";
+/** Set by playwright.api.config.ts: the suite runs against the Node.js server + MariaDB instead of the browser demo. */
+export const API_MODE = process.env.KLM_E2E_API === "1";
+
+export const SHOTS = API_MODE ? "e2e/screenshots/api" : "e2e/screenshots";
+
+/** Fresh sample company for the next test. */
+export async function resetDemo(page: Page) {
+  await page.goto("/login");
+  if (API_MODE) {
+    const r = await page.request.post("/api/__test/reset", { headers: { "x-klm-hrms": "1" } });
+    expect(r.ok(), await r.text()).toBeTruthy();
+    await page.context().clearCookies();
+    await page.evaluate(() => localStorage.clear());
+    return;
+  }
+  await page.evaluate(async () => {
+    localStorage.clear();
+    await new Promise<void>((res) => {
+      const r = indexedDB.deleteDatabase("klm-hrms-local");
+      r.onsuccess = r.onerror = r.onblocked = () => res();
+    });
+  });
+}
 
 /** Collect uncaught errors and console errors for the whole test. */
 export function watchErrors(page: Page) {
@@ -26,7 +48,8 @@ export async function login(page: Page, email: string, password = "Demo@123") {
 }
 
 export async function logout(page: Page) {
-  await page.evaluate(() => localStorage.removeItem("hrms-local-session"));
+  if (API_MODE) await page.context().clearCookies();
+  else await page.evaluate(() => localStorage.removeItem("hrms-local-session"));
 }
 
 /** Wait until no loading spinners remain. */
