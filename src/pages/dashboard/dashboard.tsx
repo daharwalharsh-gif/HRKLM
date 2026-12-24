@@ -291,7 +291,11 @@ function AdminDashboard() {
           table={{ columns: ["Month", "Attendance %", "Records"], rows: m.trend.map((t) => [fmtMonth(t.month, true), t.rate == null ? "No data" : `${t.rate}%`, t.records]) }}
         >
           {m.trend.every((t) => t.rate == null) ? (
-            <EmptyState icon={CalendarCheck2} title="No attendance recorded yet" description="Mark or import attendance; the monthly trend appears here." className="py-4" />
+            <div className="flex h-full min-h-24 flex-col items-center justify-center gap-1 px-4 text-center">
+              <CalendarCheck2 className="size-6 text-brand-blue" />
+              <p className="text-sm font-medium">No attendance recorded yet</p>
+              <p className="text-xs text-muted-foreground">The trend appears once attendance is marked or imported.</p>
+            </div>
           ) : (
           <div className="h-56 lg:h-full">
             <ResponsiveContainer width="100%" height="100%">
