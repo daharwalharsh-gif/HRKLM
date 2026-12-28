@@ -9,6 +9,7 @@ import { DataTable, type Column } from "@/components/common/data-table";
 import { EmployeeCell } from "@/components/common/employee";
 import { ExportMenu } from "@/components/common/export-menu";
 import { EmployeePicker, FormDialog, SearchInput, SelectField, type FieldDef } from "@/components/common/form";
+import { ANY_PERIOD, PeriodFilter, inPeriod, type Period } from "@/components/common/period-filter";
 import { PageHeader, Section, StatCard } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
 import { useConfirm } from "@/components/common/confirm";
@@ -53,6 +54,7 @@ function DocumentWorkspace({ mode }: { mode: "admin" | "self" }) {
   const [category, setCategory] = useState("");
   const [verified, setVerified] = useState("");
   const [emp, setEmp] = useState<string | null>(null);
+  const [period, setPeriod] = useState<Period>(ANY_PERIOD);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [letterOpen, setLetterOpen] = useState(false);
 
@@ -74,10 +76,11 @@ function DocumentWorkspace({ mode }: { mode: "admin" | "self" }) {
       if (verified === "yes" && !d.verified) return false;
       if (verified === "no" && d.verified) return false;
       if (emp && d.employee_id !== emp) return false;
+      if (!inPeriod(d.created_at, period)) return false;
       if (t && !`${d.title} ${d.file_name} ${L.empName(d.employee_id)} ${L.emp(d.employee_id)?.employee_code ?? ""}`.toLowerCase().includes(t)) return false;
       return true;
     });
-  }, [q.rows, search, category, verified, emp, L]);
+  }, [q.rows, search, category, verified, emp, period, L]);
 
   const activeEmployees = useMemo(() => L.directory.filter((e) => (ACTIVE_STATUSES as readonly string[]).includes(e.status)), [L.directory]);
   const docIndex = useMemo(() => {
@@ -202,7 +205,7 @@ function DocumentWorkspace({ mode }: { mode: "admin" | "self" }) {
 
   const table = (
     <Card className="gap-0 overflow-hidden py-0 shadow-xs">
-      <div className="flex flex-col gap-2 border-b p-3 lg:flex-row lg:items-center">
+      <div className="flex flex-col gap-2 border-b p-3 lg:flex-row lg:flex-wrap lg:items-center">
         <SearchInput value={search} onChange={setSearch} placeholder="Search title, file or employee…" className="lg:w-72" />
         {mode === "admin" && <EmployeePicker value={emp} onChange={setEmp} placeholder="All employees" className="lg:w-56" />}
         <SelectField value={category} onChange={setCategory} options={DOCUMENT_CATEGORIES} allLabel="All categories" className="lg:w-52" />
@@ -216,6 +219,7 @@ function DocumentWorkspace({ mode }: { mode: "admin" | "self" }) {
           allLabel="Any status"
           className="lg:w-48"
         />
+        <PeriodFilter value={period} onChange={setPeriod} noun="Uploaded" />
       </div>
       <DataTable
         columns={columns}

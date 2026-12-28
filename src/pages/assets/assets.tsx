@@ -11,6 +11,7 @@ import { DataTable, type Column } from "@/components/common/data-table";
 import { EmployeeCell } from "@/components/common/employee";
 import { ExportMenu } from "@/components/common/export-menu";
 import { EmployeePicker, Field, FormDialog, SearchInput, SelectField, type FieldDef, type Values } from "@/components/common/form";
+import { ANY_PERIOD, PeriodFilter, inPeriod, type Period } from "@/components/common/period-filter";
 import { EmptyState, ErrorState, LoadingState, PageHeader, Section, StatCard } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
 import { db } from "@/data";
@@ -70,6 +71,7 @@ export function AssetsPage() {
   const [category, setCategory] = useState("");
   const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
+  const [period, setPeriod] = useState<Period>(ANY_PERIOD);
   const [form, setForm] = useState<{ open: boolean; asset: Asset | null }>({ open: false, asset: null });
   const [assignFor, setAssignFor] = useState<Asset | null>(null);
   const [returnFor, setReturnFor] = useState<Asset | null>(null);
@@ -82,9 +84,10 @@ export function AssetsPage() {
       (a) =>
         (!category || a.category === category) &&
         (!status || a.status === status) &&
+        inPeriod(a.purchase_date, period) &&
         (!s || `${a.asset_code} ${a.name} ${a.brand ?? ""} ${a.model ?? ""} ${a.serial_number ?? ""} ${a.employee_id ? L.empName(a.employee_id) : ""}`.toLowerCase().includes(s)),
     );
-  }, [assets, category, status, search, L]);
+  }, [assets, category, status, search, period, L]);
 
   const count = (st: Asset["status"]) => assets.filter((a) => a.status === st).length;
   const totalValue = assets.filter((a) => a.status !== "retired" && a.status !== "lost").reduce((s, a) => s + Number(a.purchase_cost || 0), 0);
@@ -250,12 +253,13 @@ export function AssetsPage() {
       ],
     });
 
-  const anyFilter = !!(category || status || search);
+  const anyFilter = !!(category || status || search || period.from);
   const filters = (
-    <div className="grid gap-2 border-b p-3 sm:grid-cols-[1.5fr_1fr_1fr_auto]">
+    <div className="grid gap-2 border-b p-3 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_auto_auto]">
       <SearchInput value={search} onChange={setSearch} placeholder="Search code, name, serial, custodian…" />
       <SelectField value={category} onChange={setCategory} options={ASSET_CATEGORIES} allLabel="All categories" />
       <SelectField value={status} onChange={setStatus} options={ASSET_STATUSES} allLabel="All statuses" />
+      <PeriodFilter value={period} onChange={setPeriod} noun="Purchased" />
       <Button
         variant="ghost"
         disabled={!anyFilter}
@@ -263,6 +267,7 @@ export function AssetsPage() {
           setCategory("");
           setStatus("");
           setSearch("");
+          setPeriod(ANY_PERIOD);
         }}
       >
         Clear

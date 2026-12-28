@@ -9,6 +9,7 @@ import { DataTable, type Column } from "@/components/common/data-table";
 import { EmployeeAvatar, EmployeeCell } from "@/components/common/employee";
 import { ExportMenu } from "@/components/common/export-menu";
 import { FormDialog, SearchInput, SelectField } from "@/components/common/form";
+import { ANY_PERIOD, PeriodFilter, inPeriod, type Period } from "@/components/common/period-filter";
 import { EmptyState, ErrorState, InfoGrid, LoadingState, PageHeader, StatCard } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
 import { f } from "@/data";
@@ -47,6 +48,7 @@ export function HelpdeskPage() {
   const [category, setCategory] = useState("");
   const [priority, setPriority] = useState("");
   const [assignee, setAssignee] = useState("");
+  const [period, setPeriod] = useState<Period>(ANY_PERIOD);
   const [selected, setSelected] = useState<string | null>(null);
   const [raiseOpen, setRaiseOpen] = useState(false);
 
@@ -59,10 +61,11 @@ export function HelpdeskPage() {
       if (category && r.category !== category) return false;
       if (priority && r.priority !== priority) return false;
       if (assignee === "__unassigned" ? !!r.assigned_to : assignee && r.assigned_to !== assignee) return false;
+      if (!inPeriod(r.created_at, period)) return false;
       if (t && !`${r.ticket_no} ${r.subject} ${L.empName(r.employee_id)}`.toLowerCase().includes(t)) return false;
       return true;
     });
-  }, [q.rows, search, status, category, priority, assignee, L]);
+  }, [q.rows, search, status, category, priority, assignee, period, L]);
 
   const resolved = q.rows.filter((r) => r.status === "resolved" || r.status === "closed");
   const hours = resolved.map(resolutionHours).filter((h): h is number => h != null);
@@ -128,12 +131,13 @@ export function HelpdeskPage() {
       </div>
 
       <Card className="gap-0 overflow-hidden py-0 shadow-xs">
-        <div className="flex flex-col gap-2 border-b p-3 lg:flex-row lg:items-center">
+        <div className="flex flex-col gap-2 border-b p-3 lg:flex-row lg:flex-wrap lg:items-center">
           <SearchInput value={search} onChange={setSearch} placeholder="Search ticket, subject, employee…" className="lg:w-72" />
           <SelectField value={status} onChange={setStatus} options={[{ value: "active", label: "Open + in progress" }, ...TICKET_STATUSES]} allLabel="All statuses" className="lg:w-44" />
           <SelectField value={category} onChange={setCategory} options={TICKET_CATEGORIES} allLabel="All categories" className="lg:w-44" />
           <SelectField value={priority} onChange={setPriority} options={PRIORITIES} allLabel="All priorities" className="lg:w-40" />
           <SelectField value={assignee} onChange={setAssignee} options={[{ value: "__unassigned", label: "Unassigned" }, ...users.rows.map((u) => ({ value: u.id, label: u.full_name }))]} allLabel="Any assignee" className="lg:w-48" />
+          <PeriodFilter value={period} onChange={setPeriod} noun="Raised" />
         </div>
         <DataTable
           columns={columns}

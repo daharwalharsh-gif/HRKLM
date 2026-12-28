@@ -301,7 +301,7 @@ export interface ImportMatch {
 }
 
 /** Card No → employee via the company's code format (e.g. 12 → KLM-0012). */
-export function matchCards(parsed: ElImportParse, company: Pick<Company, "employee_code_prefix" | "employee_code_padding">, employees: { id: string; employee_code: string }[]): ImportMatch {
+export function matchCards(parsed: { rows: { card: string }[] }, company: Pick<Company, "employee_code_prefix" | "employee_code_padding">, employees: { id: string; employee_code: string }[]): ImportMatch {
   const byCode = new Map(employees.map((e) => [e.employee_code.toUpperCase(), e.id]));
   const out: ImportMatch = { matched: [], unmatched: [] };
   parsed.rows.forEach((r, index) => {

@@ -1,4 +1,8 @@
+import { KLM_BONUS_RULES } from "./bonus";
+import { KLM_SHEET_RULES } from "./salary-sheet";
 import type {
+  BonusRules,
+  SalarySheetRules,
   CompanySettings,
   DocumentCategory,
   LeavePolicy,
@@ -287,6 +291,28 @@ export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
 };
 
 export const DEFAULT_LEAVE_POLICY: LeavePolicy = { el_days_per_earned: 20, el_min_days: 20, el_hold_limit: 30, el_encash_divisor: 26, cl_per_year: 7 };
+
+/** Payroll engine: the company salary sheet unless "standard" is chosen. */
+export function payrollMethod(settings: Partial<CompanySettings> | null | undefined): "sheet" | "standard" {
+  return settings?.payroll?.method ?? "sheet";
+}
+
+/** Salary sheet rules with the sheet defaults for anything not configured. */
+export function sheetRules(settings: Partial<CompanySettings> | null | undefined): SalarySheetRules {
+  return { ...KLM_SHEET_RULES, ...(settings?.payroll?.sheet ?? {}) };
+}
+
+/** Bonus rules with the bonus-sheet defaults for anything not configured. */
+export function bonusRules(settings: Partial<CompanySettings> | null | undefined): BonusRules {
+  const b = settings?.bonus ?? {};
+  return {
+    ...KLM_BONUS_RULES,
+    ...b,
+    first_rates: { ...KLM_BONUS_RULES.first_rates, ...(b.first_rates ?? {}) },
+    revised_rates: { ...KLM_BONUS_RULES.revised_rates, ...(b.revised_rates ?? {}) },
+    divisors: { ...KLM_BONUS_RULES.divisors, ...(b.divisors ?? {}) },
+  };
+}
 
 /** The company's EL policy, with defaults for anything not configured. */
 export function leavePolicy(settings: Partial<CompanySettings> | null | undefined): LeavePolicy {

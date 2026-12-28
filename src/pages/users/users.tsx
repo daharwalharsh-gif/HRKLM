@@ -12,6 +12,7 @@ import { useConfirm } from "@/components/common/confirm";
 import { DataTable, type Column } from "@/components/common/data-table";
 import { EmployeeAvatar, EmployeeCell } from "@/components/common/employee";
 import { EmployeePicker, Field, FormDialog, SearchInput, SelectField } from "@/components/common/form";
+import { ANY_PERIOD, PeriodFilter, inPeriod, type Period } from "@/components/common/period-filter";
 import { EmptyState, ErrorState, LoadingState, PageHeader, Section, StatCard } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
 import { db, f } from "@/data";
@@ -139,6 +140,7 @@ function UsersTab({ users, roles, loading, error, refetch }: { users: AppUser[];
   const [search, setSearch] = useState("");
   const [roleF, setRoleF] = useState("");
   const [statusF, setStatusF] = useState("");
+  const [login, setLogin] = useState<Period>(ANY_PERIOD);
   const [createOpen, setCreateOpen] = useState(false);
   const [roleFor, setRoleFor] = useState<AppUser | null>(null);
   const [pwFor, setPwFor] = useState<AppUser | null>(null);
@@ -152,8 +154,9 @@ function UsersTab({ users, roles, loading, error, refetch }: { users: AppUser[];
       .filter((u) => !t || u.full_name.toLowerCase().includes(t) || u.email.toLowerCase().includes(t))
       .filter((u) => !roleF || u.role_id === roleF)
       .filter((u) => !statusF || (statusF === "active" ? u.is_active : !u.is_active))
+      .filter((u) => inPeriod(u.last_login_at, login))
       .sort((a, b) => a.full_name.localeCompare(b.full_name));
-  }, [users, search, roleF, statusF]);
+  }, [users, search, roleF, statusF, login]);
 
   const setActive = useAction(({ u, active }: { u: AppUser; active: boolean }) => db.admin.setActive(u.id, active), {
     success: (_r, a) => `${a.u.full_name} ${a.active ? "activated" : "deactivated"}`,
@@ -270,10 +273,11 @@ function UsersTab({ users, roles, loading, error, refetch }: { users: AppUser[];
         }
         contentClassName="p-0"
       >
-        <div className="grid grid-cols-1 gap-3 border-b p-4 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 border-b p-4 sm:grid-cols-2 lg:grid-cols-[1.3fr_1fr_1fr_auto]">
           <SearchInput value={search} onChange={setSearch} placeholder="Search name or email…" />
           <SelectField value={roleF} onChange={setRoleF} allLabel="All roles" options={roles.map((r) => ({ value: r.id, label: r.name }))} />
           <SelectField value={statusF} onChange={setStatusF} allLabel="All statuses" options={[{ value: "active", label: "Active" }, { value: "inactive", label: "Deactivated" }]} />
+          <PeriodFilter value={login} onChange={setLogin} noun="Last login" />
         </div>
         <DataTable columns={columns} rows={rows} rowKey={(u) => u.id} loading={loading} error={error} onRetry={refetch} empty={{ title: "No users match", icon: Users }} />
       </Section>

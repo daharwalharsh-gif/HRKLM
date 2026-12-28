@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
+import { useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ArrowRight, Calculator, CalendarPlus, FileSpreadsheet, IndianRupee, Loader2, MoreHorizontal, Pencil, Trash2, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -14,17 +15,19 @@ import { DataTable, type Column } from "@/components/common/data-table";
 import { EmployeeAvatar, EmployeeCell } from "@/components/common/employee";
 import { ExportMenu } from "@/components/common/export-menu";
 import { Field, SearchInput, SelectField } from "@/components/common/form";
+import { ANY_PERIOD, PeriodFilter, inPeriod, overlapsPeriod, type Period, type PeriodPreset } from "@/components/common/period-filter";
 import { EmptyState, ErrorState, LoadingState, PageHeader, Section } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
-import { f, type DirectoryEntry } from "@/data";
+import { db, f, type DirectoryEntry } from "@/data";
 import type { Payroll, SalaryStructure } from "@/data/types";
 import { useActor, useAuth } from "@/hooks/use-auth";
 import { useAction, useRows } from "@/hooks/use-data";
 import { useLookups } from "@/hooks/use-lookups";
-import { ACTIVE_STATUSES, PAYROLL_STATUSES, labelOf } from "@/lib/constants";
+import { ACTIVE_STATUSES, PAYROLL_STATUSES, labelOf, payrollMethod, sheetRules } from "@/lib/constants";
 import { exportExcel } from "@/lib/excel";
-import { fmtDate, fmtDateTime, fmtMoney, fmtMoneyCompact, fmtMonth, fmtNumber, todayISO } from "@/lib/format";
+import { fmtDate, fmtDateTime, fmtMoney, fmtMoneyCompact, fmtMonth, fmtNumber, monthEnd, todayISO } from "@/lib/format";
 import { computeStructure, splitCtc } from "@/lib/payroll";
+import { isExempt, structurePreview } from "@/lib/salary-sheet";
 import { exportTablePdf, rs } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
 import { reviseSalary, type SalaryInput } from "@/services/employees";
@@ -111,7 +114,175 @@ const fromStructure = (s: SalaryStructure | null): Draft => ({
   remarks: "",
 });
 
-function ReviseSalaryDialog({ target, onClose }: { target: { emp: DirectoryEntry; current: SalaryStructure | null } | null; onClose: () => void }) {
+const COMPONENT_KEYS: (keyof Draft)[] = ["basic", "hra", "conveyance", "special_allowance", "other_allowances", "tds"];
+
+function ReviseSalaryDialog(props: { target: { emp: DirectoryEntry; current: SalaryStructure | null } | null; onClose: () => void }) {
+  const { company } = useAuth();
+  return payrollMethod(company?.settings) === "sheet" ? <SheetSalaryDialog {...props} /> : <StandardSalaryDialog {...props} />;
+}
+
+/**
+ * Salary sheet method: Salary rate, Basic + VDA and HRA as in the company sheet; Other allowance
+ * is the rest. EPF / ESI follow the employee's UAN / ESIC; CTC updates live.
+ */
+function SheetSalaryDialog({ target, onClose }: { target: { emp: DirectoryEntry; current: SalaryStructure | null } | null; onClose: () => void }) {
+  const actor = useActor();
+  const L = useLookups();
+  const rules = sheetRules(actor.company?.settings);
+  const empty = { rate: "", basic: "", hra: "", effective_from: todayISO(), remarks: "" };
+  const [d, setD] = useState(empty);
+  const [key, setKey] = useState<string | null>(null);
+  if (target && key !== target.emp.id) {
+    setKey(target.emp.id);
+    const c = target.current;
+    setD({ rate: c ? String(c.gross_monthly) : "", basic: c ? String(c.basic) : "", hra: c ? String(c.hra) : "", effective_from: todayISO(), remarks: "" });
+  } else if (!target && key !== null) setKey(null);
+  const fin = useQuery({
+    queryKey: ["employee_financials", "one", target?.emp.id],
+    queryFn: async () => (await db.list("employee_financials", { filters: [f.eq("employee_id", target!.emp.id)] })).rows[0] ?? null,
+    enabled: !!target,
+  });
+  const n = (v: string) => (v === "" ? 0 : Number(v) || 0);
+  const rate = n(d.rate);
+  const basic = n(d.basic);
+  const hra = n(d.hra);
+  const other = rate - basic - hra;
+  const department = L.dept(target?.emp.department_id);
+  const uan = fin.data?.uan_number ?? null;
+  const esic = fin.data?.esic_number ?? null;
+  const preview = structurePreview({ rate, basic_rate: basic, hra_rate: hra, uan, esic, department }, rules);
+  const act = useAction((x: { id: string; s: SalaryInput }) => reviseSalary(actor, x.id, x.s), {
+    success: "Salary saved – previous structure kept in history",
+    onSuccess: onClose,
+  });
+  const set = (k: keyof typeof empty) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setD({ ...d, [k]: e.target.value });
+  const invalid = !(rate > 0) || !(basic > 0) || other < 0 || !d.effective_from;
+  const save = () =>
+    target &&
+    act.mutate({
+      id: target.emp.id,
+      s: {
+        basic,
+        hra,
+        conveyance: 0,
+        special_allowance: 0,
+        other_allowances: other,
+        tds: 0,
+        pf_applicable: preview.epf > 0,
+        esi_applicable: preview.esi > 0,
+        pt_applicable: false,
+        effective_from: d.effective_from,
+        remarks: d.remarks.trim() || null,
+        uan,
+        esic,
+        department,
+      },
+    });
+  const rows: [string, number, string?, string?][] = [
+    ["Salary rate (gross)", rate],
+    ["EPF (employee)", preview.epf, "-", preview.pf_reason],
+    ["ESI (employee)", preview.esi, "-", preview.esi_reason],
+  ];
+  return (
+    <Dialog open={!!target} onOpenChange={(o) => !o && !act.isPending && onClose()}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>{target?.current ? "Revise salary" : "Set salary"}</DialogTitle>
+          <DialogDescription asChild>
+            <div className="flex items-center gap-2">
+              {target && <EmployeeAvatar name={target.emp.full_name} photo={target.emp.photo_url} size={22} />}
+              <span>
+                {target?.emp.full_name} · {target?.emp.employee_code} · {department} · {L.desig(target?.emp.designation_id)}
+              </span>
+            </div>
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_280px]">
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label="Salary rate (gross)" required htmlFor="sr-rate" hint="Monthly, as in the salary sheet's Salary Rate column">
+                <Input id="sr-rate" type="number" min={0} step="any" value={d.rate} onChange={set("rate")} />
+              </Field>
+              <Field label="Basic + VDA rate" required htmlFor="sr-basic">
+                <Input id="sr-basic" type="number" min={0} step="any" value={d.basic} onChange={set("basic")} />
+              </Field>
+              <Field
+                label="HRA rate"
+                htmlFor="sr-hra"
+                hint={
+                  <button type="button" className="text-brand-blue hover:underline" onClick={() => setD({ ...d, hra: String(Math.round(basic * 0.4)) })} disabled={!(basic > 0)}>
+                    Set to 40% of Basic ({fmtMoney(Math.round(basic * 0.4))})
+                  </button>
+                }
+              >
+                <Input id="sr-hra" type="number" min={0} step="any" value={d.hra} onChange={set("hra")} />
+              </Field>
+              <Field label="Other allowance rate" hint="Salary rate − Basic + VDA − HRA (calculated)">
+                <Input value={String(other)} readOnly className={cn("bg-muted/50", other < 0 && "border-red-400 text-red-600")} aria-label="Other allowance rate" />
+              </Field>
+            </div>
+            {other < 0 && <p className="text-xs text-red-600">Basic + VDA and HRA are more than the salary rate.</p>}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[180px_minmax(0,1fr)]">
+              <Field label="Effective from" required htmlFor="sr-eff">
+                <Input id="sr-eff" type="date" value={d.effective_from} onChange={set("effective_from")} />
+              </Field>
+              <Field label="Remarks" htmlFor="sr-rem">
+                <Textarea id="sr-rem" rows={1} value={d.remarks} onChange={set("remarks")} placeholder="e.g. Minimum wage revision Oct 2026" />
+              </Field>
+            </div>
+            <p className="rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+              UAN {uan ? <span className="font-medium text-foreground">{isExempt(uan) ? "EXMP." : "on file"}</span> : <span className="font-medium text-foreground">not on file</span>} · ESIC{" "}
+              {esic ? <span className="font-medium text-foreground">{isExempt(esic) ? "EXMP." : "on file"}</span> : <span className="font-medium text-foreground">not on file</span>} — change them on the employee's profile.
+            </p>
+          </div>
+          <div className="rounded-xl border bg-muted/30 p-4">
+            <p className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Live calculation · full month</p>
+            <dl className="space-y-2 text-sm">
+              {rows.map(([k, v, sign, why]) => (
+                <div key={k}>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-muted-foreground">{k}</dt>
+                    <dd className="tabular">{sign && v ? "− " : ""}{fmtMoney(v)}</dd>
+                  </div>
+                  {why && <p className="text-[11px] text-muted-foreground/80">{why}</p>}
+                </div>
+              ))}
+              <div className="flex justify-between gap-2 border-t pt-2 font-semibold">
+                <dt>Salary payable</dt>
+                <dd className="tabular text-emerald-700 dark:text-emerald-400">{fmtMoney(preview.net)}</dd>
+              </div>
+              <div className="flex justify-between gap-2 text-xs text-muted-foreground">
+                <dt>Employer PF + ESI</dt>
+                <dd className="tabular">{fmtMoney(preview.employer_pf + preview.employer_esi)}</dd>
+              </div>
+              <div className="flex justify-between gap-2 border-t pt-2">
+                <dt className="font-medium">Annual CTC</dt>
+                <dd className="font-semibold tabular">{fmtMoney(preview.ctc_annual)}</dd>
+              </div>
+            </dl>
+            {target?.current && target.current.gross_monthly > 0 && (
+              <p className="mt-3 text-xs text-muted-foreground">
+                Current rate {fmtMoney(target.current.gross_monthly)} (since {fmtDate(target.current.effective_from)})
+                <span className={cn("ml-1 font-medium", rate >= target.current.gross_monthly ? "text-emerald-700 dark:text-emerald-400" : "text-red-600")}>
+                  {rate >= target.current.gross_monthly ? "+" : ""}
+                  {(((rate - target.current.gross_monthly) / target.current.gross_monthly) * 100).toFixed(1)}%
+                </span>
+              </p>
+            )}
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={act.isPending}>Cancel</Button>
+          <Button onClick={save} disabled={act.isPending || invalid}>
+            {act.isPending && <Loader2 className="animate-spin" />} Save salary
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function StandardSalaryDialog({ target, onClose }: { target: { emp: DirectoryEntry; current: SalaryStructure | null } | null; onClose: () => void }) {
   const actor = useActor();
   const L = useLookups();
   const ps = actor.company?.settings.payroll;
@@ -146,7 +317,8 @@ function ReviseSalaryDialog({ target, onClose }: { target: { emp: DirectoryEntry
     const b = splitCtc(n(d.ctc_annual), ps, { pf: d.pf_applicable, esi: d.esi_applicable });
     setD({ ...d, basic: String(b.basic), hra: String(b.hra), conveyance: String(b.conveyance), special_allowance: String(b.special_allowance), other_allowances: String(b.other_allowances) });
   };
-  const set = (k: keyof Draft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setD({ ...d, [k]: e.target.value });
+  const set = (k: keyof Draft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+    setD({ ...d, [k]: e.target.value, ...(COMPONENT_KEYS.includes(k) ? { ctc_annual: "" } : {}) });
   const money: [keyof Draft, string][] = [
     ["basic", "Basic + VDA"],
     ["hra", "HRA"],
@@ -181,8 +353,8 @@ function ReviseSalaryDialog({ target, onClose }: { target: { emp: DirectoryEntry
         <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_260px]">
           <div className="space-y-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-              <Field label="Annual CTC (optional)" hint="Enter CTC and split it into a standard breakup, or type components directly." htmlFor="rev-ctc">
-                <Input id="rev-ctc" type="number" min={0} value={d.ctc_annual} onChange={set("ctc_annual")} placeholder="e.g. 360000" />
+              <Field label="Target CTC (optional)" hint="Type a CTC and split it into a breakup, or edit components directly — the live CTC is on the right." htmlFor="rev-ctc">
+                <Input id="rev-ctc" type="number" min={0} value={d.ctc_annual} onChange={set("ctc_annual")} placeholder={calc ? String(calc.ctc_annual) : "e.g. 360000"} />
               </Field>
               <Button type="button" variant="outline" onClick={split} disabled={!(n(d.ctc_annual) > 0)} className="sm:mb-5">
                 <Calculator /> Split from CTC
@@ -288,6 +460,7 @@ function StructuresTab() {
   const [search, setSearch] = useState("");
   const [dept, setDept] = useState("");
   const [only, setOnly] = useState("");
+  const [eff, setEff] = useState<Period>(ANY_PERIOD);
   const [target, setTarget] = useState<StructRow | null>(null);
 
   const rows = useMemo<StructRow[]>(() => {
@@ -297,8 +470,9 @@ function StructuresTab() {
       .filter((e) => (ACTIVE_STATUSES as readonly string[]).includes(e.status) || byEmp.has(e.id))
       .map((emp) => ({ emp, s: byEmp.get(emp.id) ?? null }))
       .filter((r) => (!dept || r.emp.department_id === dept) && (!t || `${r.emp.full_name} ${r.emp.employee_code}`.toLowerCase().includes(t)))
-      .filter((r) => (only === "missing" ? !r.s : only === "set" ? !!r.s : true));
-  }, [q.rows, L.directory, search, dept, only]);
+      .filter((r) => (only === "missing" ? !r.s : only === "set" ? !!r.s : true))
+      .filter((r) => inPeriod(r.s?.effective_from, eff));
+  }, [q.rows, L.directory, search, dept, only, eff]);
 
   const missing = rows.filter((r) => !r.s).length;
   const totalGross = rows.reduce((a, r) => a + (r.s?.gross_monthly ?? 0), 0);
@@ -371,7 +545,7 @@ function StructuresTab() {
   return (
     <Section
       title="Current salary structures"
-      description={`${rows.length} employee(s) · total monthly gross ${fmtMoney(totalGross)}${missing ? ` · ${missing} without a structure` : ""}`}
+      description={q.error ? "Salary structures could not be loaded" : q.isLoading ? "Loading…" : `${rows.length} employee(s) · total monthly gross ${fmtMoney(totalGross)}${missing ? ` · ${missing} without a structure` : ""}`}
       contentClassName="p-0"
       actions={
         can("payroll", "export") && (
@@ -393,7 +567,7 @@ function StructuresTab() {
         )
       }
     >
-      <div className="flex flex-col gap-2 border-b p-3 md:flex-row">
+      <div className="flex flex-col gap-2 border-b p-3 md:flex-row md:flex-wrap md:items-center">
         <SearchInput value={search} onChange={setSearch} placeholder="Search name or employee ID…" className="md:w-72" />
         <SelectField value={dept} onChange={setDept} options={L.deptOptions} allLabel="All departments" className="md:w-48" />
         <SelectField
@@ -406,6 +580,7 @@ function StructuresTab() {
           allLabel="All employees"
           className="md:w-48"
         />
+        <PeriodFilter value={eff} onChange={setEff} noun="Effective" />
       </div>
       <DataTable
         columns={columns}
@@ -425,6 +600,8 @@ function StructuresTab() {
 /* Page                                                                */
 /* ------------------------------------------------------------------ */
 
+const RUN_PRESETS: PeriodPreset[] = ["any", "month", "last_month", "pick_month", "3m", "fy", "ytd", "12m", "custom"];
+
 export function PayrollPage() {
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -434,6 +611,9 @@ export function PayrollPage() {
   const runsQ = useRows("payroll", { order: [{ col: "month", asc: false }] });
   const runs = runsQ.rows;
   const latest = runs[0] ?? null;
+  const [histMonths, setHistMonths] = useState<Period>(ANY_PERIOD);
+  const [histStatus, setHistStatus] = useState("");
+  const shownRuns = useMemo(() => runs.filter((r) => (!histStatus || r.status === histStatus) && overlapsPeriod(r.month, monthEnd(r.month), histMonths)), [runs, histStatus, histMonths]);
   const [open, setOpen] = useState(false);
   const [month, setMonth] = useState(todayISO().slice(0, 7));
 
@@ -575,7 +755,7 @@ export function PayrollPage() {
 
               <Section
                 title="Payroll history"
-                description={`${runs.length} run(s)`}
+                description={shownRuns.length === runs.length ? `${runs.length} run(s)` : `${shownRuns.length} of ${runs.length} run(s)`}
                 contentClassName="p-0"
                 actions={
                   can("payroll", "export") && (
@@ -586,7 +766,7 @@ export function PayrollPage() {
                         exportExcel("Payroll-history", [
                           {
                             name: "Payroll runs",
-                            rows: runs.map((r) => ({
+                            rows: shownRuns.map((r) => ({
                               Month: fmtMonth(r.month, true),
                               Status: labelOf(PAYROLL_STATUSES, r.status),
                               Employees: r.employee_count,
@@ -607,7 +787,11 @@ export function PayrollPage() {
                   )
                 }
               >
-                <DataTable columns={columns} rows={runs} rowKey={(r) => r.id} onRowClick={(r) => nav(`/payroll/${r.id}`)} pageSize={12} />
+                <div className="flex flex-col gap-2 border-b p-3 md:flex-row md:items-center">
+                  <PeriodFilter value={histMonths} onChange={setHistMonths} noun="Month" presets={RUN_PRESETS} />
+                  <SelectField value={histStatus} onChange={setHistStatus} options={PAYROLL_STATUSES} allLabel="All statuses" className="md:w-44" />
+                </div>
+                <DataTable columns={columns} rows={shownRuns} rowKey={(r) => r.id} onRowClick={(r) => nav(`/payroll/${r.id}`)} pageSize={12} empty={{ title: "No payroll runs match", description: "Change the month or status filter.", icon: Wallet }} />
               </Section>
             </>
           )}

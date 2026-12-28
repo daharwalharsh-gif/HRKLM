@@ -30,6 +30,7 @@ import { DataTable, type Column } from "@/components/common/data-table";
 import { EmployeeCell } from "@/components/common/employee";
 import { ExportMenu } from "@/components/common/export-menu";
 import { Field, FormDialog, SearchInput, SelectField, type FieldDef } from "@/components/common/form";
+import { ANY_PERIOD, PeriodFilter, inPeriod, type Period } from "@/components/common/period-filter";
 import { EmptyState, ErrorState, InfoGrid, LoadingState, PageHeader, Section } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
 import { useConfirm } from "@/components/common/confirm";
@@ -202,6 +203,7 @@ function ExitAdmin() {
   const [status, setStatus] = useState("");
   const [type, setType] = useState("");
   const [search, setSearch] = useState("");
+  const [period, setPeriod] = useState<Period>(ANY_PERIOD);
   const [initOpen, setInitOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
 
@@ -227,10 +229,11 @@ function ExitAdmin() {
       if (st && !st.match(r)) return false;
       if (status && r.status !== status) return false;
       if (type && r.exit_type !== type) return false;
+      if (!inPeriod(r.resignation_date, period)) return false;
       if (t && !`${L.empName(r.employee_id)} ${L.emp(r.employee_id)?.employee_code ?? ""}`.toLowerCase().includes(t)) return false;
       return true;
     });
-  }, [q.rows, stage, status, type, search, L]);
+  }, [q.rows, stage, status, type, search, period, L]);
 
   const req = q.rows.find((r) => r.id === selected) ?? null;
 
@@ -345,10 +348,11 @@ function ExitAdmin() {
       </div>
 
       <Card className="gap-0 overflow-hidden py-0 shadow-xs">
-        <div className="flex flex-col gap-2 border-b p-3 lg:flex-row lg:items-center">
+        <div className="flex flex-col gap-2 border-b p-3 lg:flex-row lg:flex-wrap lg:items-center">
           <SearchInput value={search} onChange={setSearch} placeholder="Search employee…" className="lg:w-64" />
           <SelectField value={status} onChange={setStatus} options={EXIT_STATUSES} allLabel="All statuses" className="lg:w-44" />
           <SelectField value={type} onChange={setType} options={EXIT_TYPES} allLabel="All exit types" className="lg:w-44" />
+          <PeriodFilter value={period} onChange={setPeriod} noun="Resigned" />
           {(stage || status || type || search) && (
             <Button
               variant="ghost"

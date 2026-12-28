@@ -4,7 +4,6 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useConfirm } from "@/components/common/confirm";
@@ -12,6 +11,7 @@ import { DataTable, type Column } from "@/components/common/data-table";
 import { EmployeeCell } from "@/components/common/employee";
 import { ExportMenu } from "@/components/common/export-menu";
 import { EmployeePicker, FormDialog, SearchInput, SelectField, type FieldDef, type Values } from "@/components/common/form";
+import { ANY_PERIOD, PeriodFilter, inPeriod, type Period } from "@/components/common/period-filter";
 import { EmptyState, InfoGrid, LoadingState, PageHeader, Section, StatCard } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
 import { db, f } from "@/data";
@@ -166,8 +166,8 @@ function ExpensesAdmin() {
   const [status, setStatus] = useState("");
   const [category, setCategory] = useState("");
   const [emp, setEmp] = useState<string | null>(null);
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [dates, setDates] = useState<Period>(ANY_PERIOD);
+  const { from, to } = dates;
   const [search, setSearch] = useState("");
 
   const me = employee?.id;
@@ -357,8 +357,7 @@ function ExpensesAdmin() {
     setStatus("");
     setCategory("");
     setEmp(null);
-    setFrom("");
-    setTo("");
+    setDates(ANY_PERIOD);
     setSearch("");
   };
   const anyFilter = !!(status || category || emp || from || to || search);
@@ -424,13 +423,12 @@ function ExpensesAdmin() {
             actions={can("expenses", "export") && <ExportMenu entity="expenses" onExcel={onExcel} onPdf={onPdf} disabled={!filtered.length} />}
             contentClassName="p-0"
           >
-            <div className="grid gap-2 border-b p-3 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1.3fr_auto_auto_auto]">
+            <div className="grid gap-2 border-b p-3 sm:grid-cols-2 lg:grid-cols-[1.3fr_1fr_1fr_1.2fr_auto_auto]">
               <SearchInput value={search} onChange={setSearch} placeholder="Search title, employee…" />
               <SelectField value={status} onChange={setStatus} options={EXPENSE_STATUSES} allLabel="All statuses" />
               <SelectField value={category} onChange={setCategory} options={EXPENSE_CATEGORIES} allLabel="All categories" />
               <EmployeePicker value={emp} onChange={setEmp} placeholder="All employees" />
-              <Input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} aria-label="From date" className="lg:w-38" />
-              <Input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} aria-label="To date" className="lg:w-38" />
+              <PeriodFilter value={dates} onChange={setDates} noun="Spent" />
               <Button variant="ghost" onClick={clearFilters} disabled={!anyFilter}>
                 Clear
               </Button>
@@ -484,10 +482,11 @@ export function MyExpensesPage() {
   const [detail, setDetail] = useState<Expense | null>(null);
   const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
+  const [dates, setDates] = useState<Period>(ANY_PERIOD);
 
   const rows = q.rows;
   const of = (st: Expense["status"]) => rows.filter((x) => x.status === st);
-  const filtered = rows.filter((x) => (!status || x.status === status) && (!search.trim() || `${x.title} ${x.description ?? ""}`.toLowerCase().includes(search.trim().toLowerCase())));
+  const filtered = rows.filter((x) => (!status || x.status === status) && inPeriod(x.expense_date, dates) && (!search.trim() || `${x.title} ${x.description ?? ""}`.toLowerCase().includes(search.trim().toLowerCase())));
 
   const submitA = useAction((v: Values) => submitExpense(actor, { employee_id: me, title: v.title, category: v.category, expense_date: v.expense_date, amount: v.amount, description: v.description }, v.receipt ?? null), {
     success: "Claim submitted for approval",
@@ -597,6 +596,7 @@ export function MyExpensesPage() {
           <div className="hidden gap-2 sm:flex">
             <SearchInput value={search} onChange={setSearch} placeholder="Search claims…" className="w-52" />
             <SelectField value={status} onChange={setStatus} options={EXPENSE_STATUSES} allLabel="All statuses" className="w-36" />
+            <PeriodFilter value={dates} onChange={setDates} noun="Spent" className="flex-nowrap" />
           </div>
         }
         contentClassName="p-0"
@@ -604,6 +604,7 @@ export function MyExpensesPage() {
         <div className="grid gap-2 border-b p-3 sm:hidden">
           <SearchInput value={search} onChange={setSearch} placeholder="Search claims…" />
           <SelectField value={status} onChange={setStatus} options={EXPENSE_STATUSES} allLabel="All statuses" />
+          <PeriodFilter value={dates} onChange={setDates} noun="Spent" />
         </div>
         <DataTable
           columns={cols}

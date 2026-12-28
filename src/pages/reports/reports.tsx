@@ -101,10 +101,11 @@ const SERIES = ["var(--series-1)", "var(--series-2)", "var(--series-3)"];
 /* ------------------------------------------------------------------ */
 
 type Range = { from: string; to: string };
-type Preset = "month" | "last_month" | "3m" | "ytd" | "fy" | "12m" | "custom";
+type Preset = "month" | "last_month" | "pick_month" | "3m" | "ytd" | "fy" | "12m" | "custom";
 const PRESETS = [
   { value: "month", label: "This month" },
   { value: "last_month", label: "Last month" },
+  { value: "pick_month", label: "Pick a month" },
   { value: "3m", label: "Last 3 months" },
   { value: "ytd", label: "This calendar year" },
   { value: "fy", label: "This financial year" },
@@ -117,7 +118,8 @@ function presetRange(p: Preset, fyStartMonth: number): Range {
   switch (p) {
     case "month":
       return { from: monthStart(t), to: monthEnd(t) };
-    case "last_month": {
+    case "last_month":
+    case "pick_month": {
       const m = addMonths(monthStart(t), -1);
       return { from: m, to: monthEnd(m) };
     }
@@ -151,11 +153,17 @@ function usePeriod(initial: Preset) {
           options={PRESETS}
           onChange={(v) => {
             setPreset(v as Preset);
-            if (v !== "custom") setRange(presetRange(v as Preset, fy));
+            if (v === "pick_month") setRange((r) => ({ from: monthStart(r.from), to: monthEnd(r.from) }));
+            else if (v !== "custom") setRange(presetRange(v as Preset, fy));
           }}
         />
       </Field>
-      <Field label="From" className="w-[calc(50%-6px)] sm:w-40">
+      {preset === "pick_month" && (
+        <Field label="Month" className="w-full sm:w-44">
+          <Input type="month" value={range.from.slice(0, 7)} onChange={(e) => e.target.value && setRange({ from: `${e.target.value}-01`, to: monthEnd(`${e.target.value}-01`) })} />
+        </Field>
+      )}
+      <Field label="From" className={cn("w-[calc(50%-6px)] sm:w-40", preset === "pick_month" && "hidden")}>
         <Input
           type="date"
           value={range.from}
@@ -167,7 +175,7 @@ function usePeriod(initial: Preset) {
           }}
         />
       </Field>
-      <Field label="To" className="w-[calc(50%-6px)] sm:w-40">
+      <Field label="To" className={cn("w-[calc(50%-6px)] sm:w-40", preset === "pick_month" && "hidden")}>
         <Input
           type="date"
           value={range.to}

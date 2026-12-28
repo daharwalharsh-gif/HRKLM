@@ -20,7 +20,10 @@ import type { Company, CompanySettings, TableName } from "@/data/types";
 import { useActor, useAuth } from "@/hooks/use-auth";
 import { useAction, useRows } from "@/hooks/use-data";
 import { useLookups } from "@/hooks/use-lookups";
-import { ANNOUNCEMENT_PRIORITIES, DEFAULT_COMPANY_SETTINGS, DEFAULT_LEAVE_POLICY, HOLIDAY_TYPES, labelOf, leavePolicy, WEEKDAYS } from "@/lib/constants";
+import { ANNOUNCEMENT_PRIORITIES, DEFAULT_COMPANY_SETTINGS, DEFAULT_LEAVE_POLICY, HOLIDAY_TYPES, bonusRules, labelOf, leavePolicy, payrollMethod, sheetRules, WEEKDAYS } from "@/lib/constants";
+import { BONUS_CLASS_LABEL, KLM_BONUS_RULES } from "@/lib/bonus";
+import { KLM_SHEET_RULES } from "@/lib/salary-sheet";
+import type { BonusClass, BonusRules, SalarySheetRules } from "@/data/types";
 import { fmtDate, fmtDateTime, todayISO, weekday } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { publishAnnouncement } from "@/services/modules";
@@ -601,11 +604,14 @@ function PayrollTab() {
   const comps = useRows("salary_components", { order: [{ col: "type" }, { col: "name" }] });
   type C = (typeof comps.rows)[number];
 
+  const sheet = payrollMethod(company?.settings) === "sheet";
   return (
     <div className="space-y-6">
+      <SheetRulesSection />
+      <BonusRulesSection />
       <Section
-        title="Payroll & statutory rules"
-        description="Applied when salary structures are calculated and payroll is processed."
+        title={sheet ? "Standard payroll rules (not in use)" : "Payroll & statutory rules"}
+        description={sheet ? "Used only when the payroll method above is set to Standard." : "Applied when salary structures are calculated and payroll is processed."}
         actions={
           editable && (
             <Button size="sm" disabled={save.isPending} onClick={() => save.mutate({ settings: { ...mergedSettings(company), payroll: p } })}>
@@ -1099,5 +1105,164 @@ export function SettingsPage() {
         <div className="min-w-0">{body[current.key]}</div>
       </div>
     </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Salary sheet and bonus rules                                        */
+/* ------------------------------------------------------------------ */
+
+const MONTH_OPTIONS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"].map((m, i) => ({ value: String(i + 1), label: m }));
+
+function SheetRulesSection() {
+  const { company, can } = useAuth();
+  const save = useSaveCompany();
+  const editable = can("settings", "edit");
+  const [method, setMethod] = useState(payrollMethod(company?.settings));
+  const [r, setR] = useState<SalarySheetRules>(sheetRules(company?.settings));
+  const [depts, setDepts] = useState(r.nearest_rounding_departments.join(", "));
+  useEffect(() => {
+    const next = sheetRules(company?.settings);
+    setMethod(payrollMethod(company?.settings));
+    setR(next);
+    setDepts(next.nearest_rounding_departments.join(", "));
+  }, [company]);
+  const set = <K extends keyof SalarySheetRules>(k: K, v: SalarySheetRules[K]) => setR((x) => ({ ...x, [k]: v }));
+  const submit = () => {
+    const base = mergedSettings(company);
+    const sheet: SalarySheetRules = { ...r, nearest_rounding_departments: depts.split(",").map((d) => d.trim()).filter(Boolean) };
+    save.mutate({ settings: { ...base, payroll: { ...base.payroll, method, sheet } } });
+  };
+  return (
+    <Section
+      title="Salary sheet rules"
+      description="How the monthly salary sheet works out each employee's pay. The defaults are the company's salary sheet."
+      actions={
+        editable && (
+          <>
+            <Button size="sm" variant="ghost" disabled={save.isPending} onClick={() => { setR(KLM_SHEET_RULES); setDepts(KLM_SHEET_RULES.nearest_rounding_departments.join(", ")); }}>
+              <RotateCcw /> Sheet defaults
+            </Button>
+            <Button size="sm" disabled={save.isPending} onClick={submit}>
+              {save.isPending ? <Loader2 className="animate-spin" /> : <Save />} Save
+            </Button>
+          </>
+        )
+      }
+    >
+      <div className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field label="Payroll method" hint="Salary sheet = the company's sheet formulas.">
+            <SelectField value={method} onChange={(v) => setMethod((v || "sheet") as typeof method)} disabled={!editable} options={[{ value: "sheet", label: "Company salary sheet" }, { value: "standard", label: "Standard (CTC components)" }]} />
+          </Field>
+          <Field label="Divide monthly rates by" hint="November 2026: 30 days − 5 Sundays = 25.">
+            <SelectField
+              value={r.divisor === "working_days" ? "working_days" : String(r.divisor)}
+              onChange={(v) => set("divisor", v === "working_days" || !v ? "working_days" : Number(v))}
+              disabled={!editable || method !== "sheet"}
+              options={[{ value: "working_days", label: "Days in month − weekly offs" }, { value: "26", label: "Fixed 26 days" }, { value: "30", label: "Fixed 30 days" }]}
+            />
+          </Field>
+          <Field label="Round to nearest rupee for" hint="Comma-separated departments; all others are rounded up.">
+            <Input value={depts} onChange={(e) => setDepts(e.target.value)} disabled={!editable || method !== "sheet"} />
+          </Field>
+        </div>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2">
+            <p className="text-sm font-medium sm:col-span-2">Provident Fund (EPF)</p>
+            <NumberField label="Employee EPF" suffix="%" value={r.pf_rate} onChange={(n) => set("pf_rate", n)} disabled={!editable || method !== "sheet"} />
+            <NumberField label="Employer EPF" suffix="%" value={r.employer_pf_rate} onChange={(n) => set("employer_pf_rate", n)} disabled={!editable || method !== "sheet"} />
+            <NumberField label="PF salary cap (₹)" value={r.pf_wage_cap} onChange={(n) => set("pf_wage_cap", n)} disabled={!editable || method !== "sheet"} hint="Earned Basic + VDA above this is capped" />
+            <div className="flex items-end">
+              <ToggleRow label="Needs a 12-digit UAN" checked={r.pf_needs_uan} onChange={(v) => set("pf_needs_uan", v)} disabled={!editable || method !== "sheet"} />
+            </div>
+          </div>
+          <div className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2">
+            <p className="text-sm font-medium sm:col-span-2">ESI</p>
+            <NumberField label="Employee ESI" suffix="%" step={0.01} value={r.esi_rate} onChange={(n) => set("esi_rate", n)} disabled={!editable || method !== "sheet"} />
+            <NumberField label="Employer ESI" suffix="%" step={0.01} value={r.employer_esi_rate} onChange={(n) => set("employer_esi_rate", n)} disabled={!editable || method !== "sheet"} />
+            <NumberField label="No ESI above (₹)" value={r.esi_wage_limit} onChange={(n) => set("esi_wage_limit", n)} disabled={!editable || method !== "sheet"} hint="Earned Basic + VDA" />
+          </div>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+function BonusRulesSection() {
+  const { company, can } = useAuth();
+  const save = useSaveCompany();
+  const editable = can("settings", "edit");
+  const [b, setB] = useState<BonusRules>(bonusRules(company?.settings));
+  const [divs, setDivs] = useState("");
+  const toText = (d: Record<string, number>) => Object.entries(d).sort(([a], [c]) => a.localeCompare(c)).map(([k, v]) => `${k} = ${v}`).join("\n");
+  useEffect(() => {
+    const next = bonusRules(company?.settings);
+    setB(next);
+    setDivs(toText(next.divisors));
+  }, [company]);
+  const parsedDivs = useMemo(() => {
+    const out: Record<string, number> = {};
+    const bad: string[] = [];
+    for (const line of divs.split(/\n/).map((l) => l.trim()).filter(Boolean)) {
+      const m = line.match(/^(\d{4})-(\d{2})\s*[=:]\s*(\d{1,2})$/);
+      if (m && Number(m[2]) >= 1 && Number(m[2]) <= 12 && Number(m[3]) >= 1 && Number(m[3]) <= 31) out[`${m[1]}-${m[2]}`] = Number(m[3]);
+      else bad.push(line);
+    }
+    return { out, bad };
+  }, [divs]);
+  const rate = (k: "first_rates" | "revised_rates", c: BonusClass, n: number) => setB((x) => ({ ...x, [k]: { ...x[k], [c]: n } }));
+  const submit = () => {
+    const base = mergedSettings(company);
+    save.mutate({ settings: { ...base, bonus: { ...b, divisors: parsedDivs.out } } });
+  };
+  const classes = Object.keys(BONUS_CLASS_LABEL) as BonusClass[];
+  return (
+    <Section
+      title="Bonus rules"
+      description="Used by the Bonus page. The defaults are the company's bonus sheet 2026-27."
+      actions={
+        editable && (
+          <>
+            <Button size="sm" variant="ghost" disabled={save.isPending} onClick={() => { setB(KLM_BONUS_RULES); setDivs(""); }}>
+              <RotateCcw /> Sheet defaults
+            </Button>
+            <Button size="sm" disabled={save.isPending || parsedDivs.bad.length > 0} onClick={submit}>
+              {save.isPending ? <Loader2 className="animate-spin" /> : <Save />} Save
+            </Button>
+          </>
+        )
+      }
+    >
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <div className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <NumberField label="Bonus" suffix="%" step={0.01} value={b.percent} onChange={(n) => setB((x) => ({ ...x, percent: n }))} disabled={!editable} hint="Of the year's bonus salary, rounded up" />
+            <Field label="2nd (revised) wages from" hint="Earlier months of the year use the 1st wages.">
+              <SelectField value={String(b.revised_from_month)} onChange={(v) => setB((x) => ({ ...x, revised_from_month: Number(v) || 10 }))} disabled={!editable} options={MONTH_OPTIONS} />
+            </Field>
+          </div>
+          <div className="overflow-hidden rounded-xl border">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/50 text-xs text-muted-foreground">
+                <tr><th className="px-3 py-2 text-left font-medium">Class</th><th className="px-3 py-2 text-left font-medium">1st wages (₹/month)</th><th className="px-3 py-2 text-left font-medium">2nd wages (₹/month)</th></tr>
+              </thead>
+              <tbody className="divide-y">
+                {classes.map((c) => (
+                  <tr key={c}>
+                    <td className="px-3 py-1.5 font-medium">{BONUS_CLASS_LABEL[c]}</td>
+                    <td className="px-3 py-1.5"><Input type="number" aria-label={`1st wages ${BONUS_CLASS_LABEL[c]}`} value={b.first_rates[c]} onChange={(e) => rate("first_rates", c, Number(e.target.value) || 0)} disabled={!editable} /></td>
+                    <td className="px-3 py-1.5"><Input type="number" aria-label={`2nd wages ${BONUS_CLASS_LABEL[c]}`} value={b.revised_rates[c]} onChange={(e) => rate("revised_rates", c, Number(e.target.value) || 0)} disabled={!editable} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <Field label="Days in month set by hand" hint={parsedDivs.bad.length ? `Not understood: ${parsedDivs.bad.join(", ")}` : "One per line, e.g. 2027-01 = 27. Other months: days in the month − Sundays."} error={parsedDivs.bad.length ? "Use the form YYYY-MM = days" : null}>
+          <Textarea rows={6} value={divs} onChange={(e) => setDivs(e.target.value)} disabled={!editable} placeholder="2027-01 = 27" className="font-mono text-sm" />
+        </Field>
+      </div>
+    </Section>
   );
 }

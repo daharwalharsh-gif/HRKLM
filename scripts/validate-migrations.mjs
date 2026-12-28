@@ -149,7 +149,7 @@ console.log("\nContract: schema vs src/data/types.ts");
     if (tm) tableMap.set(tm[1], tm[2]);
     if (/^\}/.test(line)) break;
   }
-  check(registry && tableMap.size === 31, `Tables registry lists 31 tables (found ${tableMap.size})`);
+  check(registry && tableMap.size === 32, `Tables registry lists 32 tables (found ${tableMap.size})`);
 
   const { rows: dbTables } = await db.query(
     `select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1`,
@@ -611,6 +611,27 @@ console.log("\nEL register & encashment");
     as(A, `update leave_balances set allocated = -1 where id = $1`, [bal.rows[0].id]), /check/i);
   const enc = await as(P, `update leave_balances set encashed = encashed + 12, carried_forward = 30 where id = $1 returning carried_forward, encashed`, [bal.rows[1].id]);
   check(Number(enc.rows[0]?.carried_forward) === 30 && Number(enc.rows[0]?.encashed) === 12, "payroll manager encashes EL above the hold limit");
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nSalary sheet & bonus register (0006)");
+{
+  const calc = await asPostgres(`select column_name from information_schema.columns where table_schema = 'public' and table_name = 'payslips' and column_name = 'calc'`);
+  check(calc.rows.length === 1, "payslips.calc keeps the salary-sheet calculation");
+  const b = await as(A, `insert into bonus_register (employee_id, fy_start, days, advance_due, paid) values ($1, 2026, '{"2026-04": 26, "2026-05": 25}', 100, 0) returning id, company_id`, [carol.id]);
+  check(b.rows.length === 1 && b.rows[0].company_id === acme, "admin adds a bonus register row (company filled in)");
+  await expectError("one bonus row per employee and year", () => as(A, `insert into bonus_register (employee_id, fy_start) values ($1, 2026)`, [carol.id]), /duplicate|unique/i);
+  await expectError("advance due cannot be negative", () => as(A, `update bonus_register set advance_due = -1 where id = $1`, [b.rows[0].id]), /check/i);
+  const own = await as(C, `select employee_id from bonus_register`);
+  check(own.rows.length === 1 && own.rows[0].employee_id === carol.id, "Carol reads her own bonus row");
+  const selfUpd = await as(C, `update bonus_register set paid = 999 where employee_id = $1 returning id`, [carol.id]);
+  check(selfUpd.rows.length === 0, "Carol cannot change her bonus row");
+  const other = await as(B, `select id from bonus_register`);
+  check(other.rows.length === 0, "another company cannot see the bonus register");
+  const pUpd = await as(A, `update bonus_register set paid = 50 where id = $1 returning paid`, [b.rows[0].id]);
+  check(Number(pUpd.rows[0]?.paid) === 50, "admin updates bonus amounts paid");
+  const aud = await as(A, `select count(*)::int as n from audit_logs where entity = 'bonus_register'`);
+  check(aud.rows[0].n >= 2, `bonus changes are audit-logged (${aud.rows[0].n})`);
 }
 
 // ---------------------------------------------------------------------------

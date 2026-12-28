@@ -13,6 +13,7 @@ import { DataTable, type Column } from "@/components/common/data-table";
 import { EmployeeAvatar, EmployeeCell } from "@/components/common/employee";
 import { ExportMenu } from "@/components/common/export-menu";
 import { EmployeePicker, Field, SearchInput, SelectField } from "@/components/common/form";
+import { ANY_PERIOD, PeriodFilter, overlapsPeriod, type Period } from "@/components/common/period-filter";
 import { EmptyState, ErrorState, LoadingState, PageHeader, Section, StatCard } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
 import { useConfirm } from "@/components/common/confirm";
@@ -103,6 +104,7 @@ function PerformanceAdmin() {
   const [status, setStatus] = useState("");
   const [dept, setDept] = useState("");
   const [search, setSearch] = useState("");
+  const [dates, setDates] = useState<Period>(ANY_PERIOD);
   const [startOpen, setStartOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
 
@@ -114,10 +116,11 @@ function PerformanceAdmin() {
       if (cycle && r.cycle !== cycle) return false;
       if (status && r.status !== status) return false;
       if (dept && L.emp(r.employee_id)?.department_id !== dept) return false;
+      if (!overlapsPeriod(r.period_start, r.period_end, dates)) return false;
       if (t && !`${L.empName(r.employee_id)} ${L.emp(r.employee_id)?.employee_code ?? ""}`.toLowerCase().includes(t)) return false;
       return true;
     });
-  }, [q.rows, cycle, status, dept, search, L]);
+  }, [q.rows, cycle, status, dept, dates, search, L]);
 
   const completed = rows.filter((r) => r.status === "completed");
   const finals = completed.map((r) => r.final_rating).filter((x): x is number => x != null);
@@ -219,11 +222,12 @@ function PerformanceAdmin() {
 
       <div className="grid gap-5 2xl:grid-cols-[minmax(0,1fr)_280px]">
         <Card className="gap-0 overflow-hidden py-0 shadow-xs">
-          <div className="flex flex-col gap-2 border-b p-3 lg:flex-row lg:items-center">
+          <div className="flex flex-col gap-2 border-b p-3 lg:flex-row lg:flex-wrap lg:items-center">
             <SearchInput value={search} onChange={setSearch} placeholder="Search employee…" className="lg:w-60" />
             <SelectField value={cycle} onChange={setCycle} options={cycles.map((c) => ({ value: c, label: c }))} allLabel="All cycles" className="lg:w-44" />
             <SelectField value={status} onChange={setStatus} options={PERFORMANCE_STATUSES} allLabel="All statuses" className="lg:w-44" />
             <SelectField value={dept} onChange={setDept} options={L.deptOptions} allLabel="All departments" className="lg:w-44" />
+            <PeriodFilter value={dates} onChange={setDates} noun="Review period" />
           </div>
           <DataTable
             columns={columns}

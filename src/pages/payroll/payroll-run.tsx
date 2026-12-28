@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useConfirm } from "@/components/common/confirm";
 import { DataTable, type Column } from "@/components/common/data-table";
@@ -22,12 +23,13 @@ import type { Company, PayLine, Payroll, Payslip } from "@/data/types";
 import { useActor, useAuth } from "@/hooks/use-auth";
 import { useAction, useRow, useRows } from "@/hooks/use-data";
 import { useLookups, type Lookups } from "@/hooks/use-lookups";
-import { PAYROLL_STATUSES, labelOf } from "@/lib/constants";
+import { PAYROLL_STATUSES, labelOf, payrollMethod, sheetRules } from "@/lib/constants";
 import { exportExcel } from "@/lib/excel";
 import { amountInWords, fmtDateTime, fmtMoney, fmtMonth, fmtNumber } from "@/lib/format";
 import { downloadPayslip, exportTablePdf, rs } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
 import { adjustPayslip, approveRun, deleteRun, lockAttendance, markPaid, processRun, unlockAttendance, type ProcessResult } from "@/services/payroll";
+import { CalcSteps, SalarySheet, SheetRulesCard, previewRow } from "./salary-sheet";
 
 /* ------------------------------------------------------------------ */
 /* Shared: workflow pipeline                                           */
@@ -141,6 +143,8 @@ function Lines({ title, lines, total, totalLabel, tone }: { title: string; lines
 }
 
 export function PayslipDetail({ slip }: { slip: Payslip }) {
+  const { company } = useAuth();
+  const sheet = slip.calc ? previewRow(slip.calc, {}, sheetRules(company?.settings)) : null;
   const days: [string, number][] = [
     ["Days in month", slip.days_in_month],
     ["Payable days", slip.payable_days],
@@ -173,6 +177,14 @@ export function PayslipDetail({ slip }: { slip: Payslip }) {
         Employer contributions (not part of take-home): PF {fmtMoney(slip.employer_pf)} · ESI {fmtMoney(slip.employer_esi)}
       </p>
       {slip.remarks && <p className="rounded-lg bg-muted/60 px-3 py-2 text-sm">{slip.remarks}</p>}
+      {sheet && slip.calc && (
+        <details className="rounded-lg border p-3" open>
+          <summary className="cursor-pointer text-sm font-semibold">How it's calculated</summary>
+          <div className="mt-3">
+            <CalcSteps steps={sheet.r.steps} result={sheet.r} calc={sheet.v} />
+          </div>
+        </details>
+      )}
     </div>
   );
 }
@@ -314,6 +326,7 @@ export function PayrollRunPage() {
   const [dept, setDept] = useState("");
   const [view, setView] = useState<Payslip | null>(null);
   const [adjust, setAdjust] = useState<Payslip | null>(null);
+  const [tab, setTab] = useState<string | null>(null);
   const [result, setResult] = useState<ProcessResult | null>(null);
   const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
 
@@ -354,6 +367,9 @@ export function PayrollRunPage() {
     );
 
   const editable = run.status === "draft" || run.status === "processed";
+  const sheetMode = payrollMethod(company?.settings) === "sheet";
+  // Runs paid before the salary sheet (payslips without its calculation) open on the payslips.
+  const shownTab = tab ?? (sheetMode && (editable || slips.some((s) => s.calc)) ? "sheet" : "slips");
   const busy = lockA.isPending || unlockA.isPending || processA.isPending || approveA.isPending || paidA.isPending || deleteA.isPending;
   const monthName = fmtMonth(run.month, true);
   const lopTotal = slips.reduce((a, s) => a + Number(s.lop_days || 0), 0);
@@ -527,7 +543,7 @@ export function PayrollRunPage() {
             <DropdownMenuItem onClick={() => download(s)}>
               <FileDown /> Download PDF
             </DropdownMenuItem>
-            {editable && can("payroll", "edit") && (
+            {editable && !sheetMode && can("payroll", "edit") && (
               <DropdownMenuItem onClick={() => setAdjust(s)}>
                 <Pencil /> Adjust earnings / deductions
               </DropdownMenuItem>
@@ -629,7 +645,11 @@ export function PayrollRunPage() {
           <p className="mt-3 text-sm text-muted-foreground">Next: lock attendance for {monthName} so payable days are final, then process payroll.</p>
         )}
         {run.status === "draft" && run.attendance_locked && <p className="mt-3 text-sm text-muted-foreground">Next: process payroll to calculate payable days, allowances and deductions for every active employee.</p>}
-        {run.status === "processed" && <p className="mt-3 text-sm text-muted-foreground">Review payslips, add manual adjustments (piece-rate, incentives, recoveries) and approve to publish payslips.</p>}
+        {run.status === "processed" && (
+          <p className="mt-3 text-sm text-muted-foreground">
+            {sheetMode ? "Check the salary sheet (days, production, advance, arrear), then approve to publish payslips." : "Review payslips, add manual adjustments (piece-rate, incentives, recoveries) and approve to publish payslips."}
+          </p>
+        )}
         {run.status === "approved" && <p className="mt-3 text-sm text-muted-foreground">Payslips are published to employees. Export the bank statement and mark the run as paid once salaries are disbursed.</p>}
         {run.status === "paid" && <p className="mt-3 text-sm text-emerald-700 dark:text-emerald-400">Salaries disbursed {run.paid_at ? `on ${fmtDateTime(run.paid_at)}` : ""}.</p>}
       </Section>
@@ -643,6 +663,25 @@ export function PayrollRunPage() {
         <StatCard label="LOP days" value={fmtNumber(lopTotal)} icon={CalendarCheck2} tone="amber" hint="Loss of pay, all employees" />
       </div>
 
+      <Tabs value={shownTab} onValueChange={setTab}>
+        {sheetMode && (
+          <TabsList className="mb-2">
+            <TabsTrigger value="sheet">Salary sheet</TabsTrigger>
+            <TabsTrigger value="slips">Payslips</TabsTrigger>
+            <TabsTrigger value="rules">How it's calculated</TabsTrigger>
+          </TabsList>
+        )}
+        {sheetMode && (
+          <TabsContent value="sheet">
+            <SalarySheet run={run} slips={slips} loading={slipsQ.isLoading} editable={editable && can("payroll", "edit")} />
+          </TabsContent>
+        )}
+        {sheetMode && (
+          <TabsContent value="rules">
+            <SheetRulesCard month={run.month} />
+          </TabsContent>
+        )}
+        <TabsContent value="slips">
       <Section
         title="Payslips"
         description={run.processed_at ? `Last processed ${fmtDateTime(run.processed_at)}` : "Not processed yet"}
@@ -689,6 +728,8 @@ export function PayrollRunPage() {
           }
         />
       </Section>
+        </TabsContent>
+      </Tabs>
 
       <Sheet open={!!view} onOpenChange={(o) => !o && setView(null)}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
@@ -711,7 +752,7 @@ export function PayrollRunPage() {
                 <Button onClick={() => download(view)}>
                   <FileDown /> Download PDF
                 </Button>
-                {editable && can("payroll", "edit") && (
+                {editable && !sheetMode && can("payroll", "edit") && (
                   <Button
                     variant="outline"
                     onClick={() => {

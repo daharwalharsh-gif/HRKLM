@@ -53,9 +53,46 @@ export interface CompanySettings {
     pt_amount: number; // flat ₹ per month
     pt_threshold: number; // gross above which PT applies
     pay_day: number;
+    /** "sheet" (default): the company salary sheet rules; "standard": the generic breakup engine. Read via payrollMethod(). */
+    method?: "sheet" | "standard";
+    /** Salary sheet rules; missing values use the sheet defaults (read via sheetRules()). */
+    sheet?: Partial<SalarySheetRules>;
   };
   /** Earned-leave register rules (EL Register / EL Encashment). Older companies may lack it: read via leavePolicy(). */
   leave_policy?: LeavePolicy;
+  /** Statutory bonus rules (read via bonusRules()). */
+  bonus?: Partial<BonusRules>;
+}
+
+/** Rules of the company salary sheet (SALARY_NOVEMBER-26). */
+export interface SalarySheetRules {
+  /** "working_days" = days in the month minus weekly offs (Nov 2026: 25); or a fixed number of days. */
+  divisor: "working_days" | number;
+  /** Departments whose earned pay is rounded to the nearest rupee; all others are rounded up. */
+  nearest_rounding_departments: string[];
+  pf_rate: number;
+  pf_wage_cap: number;
+  /** PF only for a 12-digit UAN ("EXMP." = exempt). */
+  pf_needs_uan: boolean;
+  /** ESI % of earned Basic + VDA. */
+  esi_rate: number;
+  /** No ESI when earned Basic + VDA is above this. */
+  esi_wage_limit: number;
+  employer_pf_rate: number;
+  employer_esi_rate: number;
+}
+
+export type BonusClass = "skilled" | "semi_skilled" | "unskilled";
+
+/** Rules of the statutory bonus sheet. */
+export interface BonusRules {
+  percent: number;
+  /** Month (1-12) from which the revised wage applies; earlier months of the year use the first wage. */
+  revised_from_month: number;
+  first_rates: Record<BonusClass, number>;
+  revised_rates: Record<BonusClass, number>;
+  /** Divisor overrides by "YYYY-MM"; otherwise days in the month minus weekly offs. */
+  divisors: Record<string, number>;
 }
 
 /** Rules of the company's earned-leave (EL) register. Defaults mirror the leave sheet. */
@@ -362,6 +399,19 @@ export interface LeaveBalance extends EmployeeRow {
  * One month of an employee's EL register (the leave sheet's WD / USED EL / USED CL / Paid Day).
  * A row overrides the figures computed from attendance and approved leave for that month.
  */
+/** Bonus register: one row per employee and financial year (April–March). */
+export interface BonusRegister extends EmployeeRow {
+  /** 2026 = April 2026 – March 2027. */
+  fy_start: number;
+  /** Paid days by "YYYY-MM" (imported or typed; months without a value use the paid days of that month's payroll). */
+  days: Record<string, number>;
+  first_rate: number | null;
+  revised_rate: number | null;
+  advance_due: number;
+  paid: number;
+  remarks: string | null;
+}
+
 export interface LeaveRegister extends EmployeeRow {
   year: number;
   /** 1-12 */
@@ -444,6 +494,42 @@ export interface PayLine {
   amount: number;
 }
 
+/** Inputs and results of the salary-sheet calculation, kept on each payslip. */
+export interface PayslipCalc {
+  method: "sheet";
+  kind: "monthly" | "piece_rate";
+  department: string | null;
+  rate: number;
+  basic_rate: number;
+  hra_rate: number;
+  working_days: number;
+  el: number;
+  cl: number;
+  holidays: number;
+  advance: number;
+  arrear: number;
+  earn_wages: number | null;
+  /** Where working days / EL / CL came from. */
+  days_source: "el_register" | "attendance" | "manual";
+  /** Manual EPF / ESI (null = calculated). */
+  epf_override: number | null;
+  esi_override: number | null;
+  uan: string | null;
+  esic: string | null;
+  divisor: number;
+  paid_days: number;
+  rounding: "up" | "nearest";
+  error: string | null;
+  basic: number;
+  hra: number;
+  other: number;
+  due: number;
+  pf_salary: number;
+  epf: number;
+  esi: number;
+  payable: number;
+}
+
 export interface Payslip extends EmployeeRow {
   payroll_id: UUID;
   month: ISODate;
@@ -461,6 +547,8 @@ export interface Payslip extends EmployeeRow {
   employer_esi: number;
   status: PayrollStatus;
   remarks: string | null;
+  /** Salary-sheet calculation details (null for the standard engine and older payslips). */
+  calc?: PayslipCalc | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -713,6 +801,7 @@ export interface Tables {
   leave_balances: LeaveBalance;
   leave_requests: LeaveRequest;
   leave_register: LeaveRegister;
+  bonus_register: BonusRegister;
   holidays: Holiday;
   salary_components: SalaryComponent;
   payroll: Payroll;

@@ -101,10 +101,17 @@ test("direct onboarding → self-service → leave approval", async ({ page }) =
   await page.getByRole("button", { name: /apply leave/i }).first().click();
   const dlg = page.getByRole("dialog");
   await pick(page, "Leave type", /Without Pay|LWP/i);
-  const from = new Date();
+  // A week ahead, but inside this year: the profile's Leave tab lists the current year.
+  const today = new Date();
+  const from = new Date(today);
   from.setDate(from.getDate() + 7);
+  if (from.getFullYear() !== today.getFullYear()) {
+    from.setTime(today.getTime());
+    if (today.getMonth() !== 11 || today.getDate() !== 31) from.setDate(from.getDate() + 1);
+  }
   const to = new Date(from);
   to.setDate(to.getDate() + 2);
+  if (to.getFullYear() !== from.getFullYear()) to.setTime(new Date(from.getFullYear(), 11, 31).getTime());
   await dlg.getByLabel(/^From\s*\*?$/).fill(iso(from));
   await dlg.getByLabel(/^To\s*\*?$/).fill(iso(to));
   await dlg.getByLabel("Reason").fill("Family function");

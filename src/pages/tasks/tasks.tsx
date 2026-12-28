@@ -19,6 +19,7 @@ import { DataTable, type Column } from "@/components/common/data-table";
 import { EmployeeAvatar, EmployeeCell } from "@/components/common/employee";
 import { ExportMenu } from "@/components/common/export-menu";
 import { EmployeePicker, FormDialog, SearchInput, SelectField, type FieldDef, type Values } from "@/components/common/form";
+import { ANY_PERIOD, PeriodFilter, inPeriod, type Period } from "@/components/common/period-filter";
 import { EmptyState, ErrorState, PageHeader, StatCard } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
 import { useConfirm } from "@/components/common/confirm";
@@ -94,6 +95,7 @@ function TaskWorkspace({ mode, isManager }: { mode: "admin" | "self"; isManager:
   const [priority, setPriority] = useState("");
   const [dept, setDept] = useState("");
   const [due, setDue] = useState("");
+  const [period, setPeriod] = useState<Period>(ANY_PERIOD);
   const [showCancelled, setShowCancelled] = useState(false);
   const [editing, setEditing] = useState<Task | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -116,10 +118,11 @@ function TaskWorkspace({ mode, isManager }: { mode: "admin" | "self"; isManager:
       if (due === "overdue" && !isOverdue(r)) return false;
       if (due === "week" && !(r.due_date && r.due_date >= todayISO() && r.due_date <= week)) return false;
       if (due === "none" && r.due_date) return false;
+      if (!inPeriod(r.due_date, period)) return false;
       if (t && !`${r.title} ${r.description ?? ""} ${L.empName(r.employee_id)}`.toLowerCase().includes(t)) return false;
       return true;
     });
-  }, [q.rows, search, assignee, priority, dept, due, L]);
+  }, [q.rows, search, assignee, priority, dept, due, period, L]);
 
   const columns = showCancelled ? [...BOARD, CANCELLED] : BOARD;
   const open = q.rows.filter((r) => r.status !== "done" && r.status !== "cancelled");
@@ -206,7 +209,7 @@ function TaskWorkspace({ mode, isManager }: { mode: "admin" | "self"; isManager:
       </div>
 
       <Card className="mb-5 gap-0 p-3 shadow-xs">
-        <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
+        <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center">
           <SearchInput value={search} onChange={setSearch} placeholder="Search tasks…" className="lg:w-64" />
           {mode === "admin" && (
             <>
@@ -223,9 +226,10 @@ function TaskWorkspace({ mode, isManager }: { mode: "admin" | "self"; isManager:
               { value: "week", label: "Due this week" },
               { value: "none", label: "No due date" },
             ]}
-            allLabel="Any due date"
+            allLabel="Any deadline"
             className="lg:w-40"
           />
+          <PeriodFilter value={period} onChange={setPeriod} noun="Due" />
           <div className="flex items-center gap-3 lg:ml-auto">
             <div className="flex items-center gap-2">
               <Switch id="show-cancelled" checked={showCancelled} onCheckedChange={setShowCancelled} />

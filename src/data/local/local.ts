@@ -42,7 +42,11 @@ export class LocalDataSource implements DataSource {
 
   private async load() {
     const stored = await idb.get<LocalDB>("kv", "db");
-    if (stored && stored.__version === LOCAL_DB_VERSION) this.use(stored);
+    if (stored && stored.__version === LOCAL_DB_VERSION) {
+      // Tables added after this browser saved its database start empty.
+      for (const t of LOCAL_TABLES) if (!Array.isArray((stored as unknown as Record<string, unknown>)[t])) (stored as unknown as Record<string, unknown[]>)[t] = [];
+      this.use(stored);
+    }
     else {
       const { buildSeed } = await import("./seed");
       this.use(buildSeed());

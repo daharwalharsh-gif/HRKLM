@@ -15,6 +15,7 @@ import { DataTable, type Column } from "@/components/common/data-table";
 import { EmployeeCell } from "@/components/common/employee";
 import { ExportMenu } from "@/components/common/export-menu";
 import { EmployeePicker, Field, FileInput, FormDialog, SearchInput, SelectField } from "@/components/common/form";
+import { ANY_PERIOD, PeriodFilter, overlapsPeriod, type Period } from "@/components/common/period-filter";
 import { EmptyState, ErrorState, LoadingState, PageHeader, Section, StatCard } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
 import { db, f } from "@/data";
@@ -522,8 +523,7 @@ function AllRequests({ rows, loading, error, canCancel, onCancel }: { rows: Leav
   const [status, setStatus] = useState("");
   const [type, setType] = useState("");
   const [dept, setDept] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [dates, setDates] = useState<Period>(ANY_PERIOD);
   const [search, setSearch] = useState("");
 
   const filtered = useMemo(() => {
@@ -533,12 +533,11 @@ function AllRequests({ rows, loading, error, canCancel, onCancel }: { rows: Leav
       if (status && r.status !== status) return false;
       if (type && r.leave_type_id !== type) return false;
       if (dept && e?.department_id !== dept) return false;
-      if (from && r.to_date < from) return false;
-      if (to && r.from_date > to) return false;
+      if (!overlapsPeriod(r.from_date, r.to_date, dates)) return false;
       if (t && !(e?.full_name.toLowerCase().includes(t) || e?.employee_code.toLowerCase().includes(t))) return false;
       return true;
     });
-  }, [rows, status, type, dept, from, to, search, L]);
+  }, [rows, status, type, dept, dates, search, L]);
 
   const columns: Column<LeaveRequest>[] = [
     { key: "emp", header: "Employee", cell: (r) => <EmployeeCell id={r.employee_id} />, sort: (r) => L.empName(r.employee_id) },
@@ -587,7 +586,7 @@ function AllRequests({ rows, loading, error, canCancel, onCancel }: { rows: Leav
             exportTablePdf({
               filename: `leave-requests-${todayISO()}`,
               title: "LEAVE REPORT",
-              subtitle: from || to ? `${from ? fmtDate(from) : "…"} – ${to ? fmtDate(to) : "…"}` : "All requests",
+              subtitle: dates.from ? `${fmtDate(dates.from)} – ${fmtDate(dates.to)}` : "All requests",
               company,
               landscape: true,
               columns: ["ID", "Name", "Department", "Type", "From", "To", "Days", "Status"],
@@ -597,13 +596,12 @@ function AllRequests({ rows, loading, error, canCancel, onCancel }: { rows: Leav
         />
       }
     >
-      <div className="grid grid-cols-1 gap-3 border-b p-4 sm:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-1 gap-3 border-b p-4 sm:grid-cols-3 xl:grid-cols-[1fr_1fr_1fr_1fr_auto]">
         <Field label="Search"><SearchInput value={search} onChange={setSearch} placeholder="Name or ID" /></Field>
         <Field label="Status"><SelectField value={status} onChange={setStatus} options={LEAVE_STATUSES} allLabel="All statuses" /></Field>
         <Field label="Leave type"><SelectField value={type} onChange={setType} options={L.leaveTypeOptions} allLabel="All types" /></Field>
         <Field label="Department"><SelectField value={dept} onChange={setDept} options={L.deptOptions} allLabel="All departments" /></Field>
-        <Field label="From"><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
-        <Field label="To"><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
+        <Field label="Leave dates" className="sm:col-span-3 xl:col-span-1"><PeriodFilter value={dates} onChange={setDates} noun="On leave" /></Field>
       </div>
       <DataTable columns={columns} rows={filtered} rowKey={(r) => r.id} loading={loading} error={error} empty={{ title: "No leave requests match", icon: Plane }} />
     </Section>

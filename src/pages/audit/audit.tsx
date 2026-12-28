@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
 import { History, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { DataTable, type Column } from "@/components/common/data-table";
 import { EmployeeCell } from "@/components/common/employee";
 import { ExportMenu } from "@/components/common/export-menu";
 import { EmployeePicker, Field, SearchInput, SelectField } from "@/components/common/form";
+import { PeriodFilter, periodFor, type Period } from "@/components/common/period-filter";
 import { InfoGrid, PageHeader, Section } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
 import { db, f, type Filter } from "@/data";
@@ -16,7 +16,7 @@ import { useList } from "@/hooks/use-data";
 import { useLookups } from "@/hooks/use-lookups";
 import { describeAudit, diffKeys, entityLabel } from "@/lib/activity";
 import { exportExcel } from "@/lib/excel";
-import { addDays, fmtDateTime, parseISODate, todayISO } from "@/lib/format";
+import { addDays, fmtDateTime, parseISODate } from "@/lib/format";
 import { exportTablePdf } from "@/lib/pdf";
 
 const ENTITIES = [
@@ -39,8 +39,8 @@ const fmtVal = (v: unknown): string => {
 export function AuditPage() {
   const L = useLookups();
   const { can, company } = useAuth();
-  const [from, setFrom] = useState(addDays(todayISO(), -30));
-  const [to, setTo] = useState(todayISO());
+  const [dates, setDates] = useState<Period>(() => periodFor("30d"));
+  const { from, to } = dates;
   const [entity, setEntity] = useState("");
   const [action, setAction] = useState("");
   const [actor, setActor] = useState("");
@@ -64,8 +64,7 @@ export function AuditPage() {
   const rows = q.data?.rows ?? [];
 
   const reset = () => {
-    setFrom(addDays(todayISO(), -30));
-    setTo(todayISO());
+    setDates(periodFor("30d"));
     setEntity("");
     setAction("");
     setActor("");
@@ -140,12 +139,9 @@ export function AuditPage() {
       />
 
       <Section contentClassName="p-0">
-        <div className="grid grid-cols-1 gap-3 border-b p-4 sm:grid-cols-2 lg:grid-cols-6 [&>*]:min-w-0">
-          <Field label="From">
-            <Input type="date" value={from} onChange={(e) => (setFrom(e.target.value), setPage(0))} />
-          </Field>
-          <Field label="To">
-            <Input type="date" value={to} onChange={(e) => (setTo(e.target.value), setPage(0))} />
+        <div className="grid grid-cols-1 gap-3 border-b p-4 sm:grid-cols-2 lg:grid-cols-[auto_1fr_1fr_1fr_1fr] [&>*]:min-w-0">
+          <Field label="Date" className="sm:col-span-2 lg:col-span-1">
+            <PeriodFilter value={dates} onChange={(p) => (setDates(p), setPage(0))} noun="When" />
           </Field>
           <Field label="Module">
             <SelectField value={entity} onChange={(v) => (setEntity(v), setPage(0))} allLabel="All modules" options={ENTITIES.map((e) => ({ value: e, label: entityLabel(e) }))} />

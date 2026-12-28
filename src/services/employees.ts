@@ -5,9 +5,10 @@
  */
 import { db, f, DataError } from "@/data";
 import type { DocumentCategory, Employee, EmployeeFinancials, EmployeeStatus, LeaveType, SalaryStructure } from "@/data/types";
-import { EL_CODE } from "@/lib/constants";
+import { EL_CODE, payrollMethod, sheetRules } from "@/lib/constants";
 import { addMonths, todayISO } from "@/lib/format";
 import { computeStructure } from "@/lib/payroll";
+import { structurePreview, validUan } from "@/lib/salary-sheet";
 import { type Actor, notifyEmployee, notifyPermission, notifyUsers, safeFileName, workflowSettings } from "./common";
 
 export interface SalaryInput {
@@ -23,6 +24,10 @@ export interface SalaryInput {
   pt_applicable: boolean;
   effective_from?: string | null;
   remarks?: string | null;
+  /** Salary sheet method: the employee's UAN / ESIC no. and department (decide PF, ESI and rounding). */
+  uan?: string | null;
+  esic?: string | null;
+  department?: string | null;
 }
 
 export interface DocUpload {
@@ -60,12 +65,37 @@ function pickEmployee(e: Partial<Employee>): Partial<Employee> {
   return out;
 }
 
+/** Monthly figures and CTC of a salary structure, by the company's payroll method. */
+export function salaryFigures(s: SalaryInput, actor: Actor) {
+  if (payrollMethod(actor.company.settings) !== "sheet") return computeStructure(s, actor.company.settings.payroll);
+  const rate = s.basic + s.hra + s.conveyance + s.special_allowance + s.other_allowances;
+  // Without the employee's numbers, the PF / ESI switches decide.
+  const uan = s.uan !== undefined ? s.uan : s.pf_applicable ? "000000000000" : "EXMP.";
+  const esic = s.esic !== undefined ? s.esic : s.esi_applicable ? "" : "EXMP.";
+  const p = structurePreview({ rate, basic_rate: s.basic, hra_rate: s.hra, uan, esic, department: s.department ?? null }, sheetRules(actor.company.settings));
+  return {
+    gross_monthly: rate,
+    pf_employee: p.epf,
+    employer_pf: p.employer_pf,
+    esi_employee: p.esi,
+    employer_esi: p.employer_esi,
+    professional_tax: 0,
+    net_monthly: p.net - (s.tds || 0),
+    ctc_annual: p.ctc_annual,
+    esi_eligible: p.esi > 0,
+    pf_reason: p.pf_reason,
+    esi_reason: p.esi_reason,
+    pf_valid: validUan(uan),
+  };
+}
+
 export function buildSalaryRow(employeeId: string, s: SalaryInput, actor: Actor, effectiveFrom: string): Partial<SalaryStructure> {
-  const calc = computeStructure(s, actor.company.settings.payroll);
+  const calc = salaryFigures(s, actor);
   return {
     employee_id: employeeId,
     effective_from: s.effective_from || effectiveFrom,
-    ctc_annual: s.ctc_annual && s.ctc_annual > 0 ? s.ctc_annual : calc.ctc_annual,
+    // Always the CTC of these components: a CTC typed earlier must not outlive a change of components.
+    ctc_annual: calc.ctc_annual,
     basic: s.basic,
     hra: s.hra,
     conveyance: s.conveyance,
@@ -232,6 +262,11 @@ export async function updateEmployee(actor: Actor, id: string, input: EmployeeIn
 
 /** Salary revision keeps history: previous structure is closed, new one becomes current. */
 export async function reviseSalary(actor: Actor, employeeId: string, s: SalaryInput) {
+  if (payrollMethod(actor.company.settings) === "sheet" && s.uan === undefined) {
+    const [fin, emp] = await Promise.all([db.list("employee_financials", { filters: [f.eq("employee_id", employeeId)] }), db.get("employees", employeeId)]);
+    const dept = emp?.department_id ? await db.get("departments", emp.department_id) : null;
+    s = { ...s, uan: fin.rows[0]?.uan_number ?? null, esic: fin.rows[0]?.esic_number ?? null, department: dept?.name ?? null };
+  }
   await db.updateWhere("salary_structures", [f.eq("employee_id", employeeId), f.eq("is_current", true)], { is_current: false });
   const [row] = await db.insert("salary_structures", [buildSalaryRow(employeeId, { ...s, remarks: s.remarks ?? "Salary revision" }, actor, s.effective_from || todayISO())]);
   await notifyEmployee(employeeId, { title: "Your salary structure was updated", message: `Effective ${s.effective_from || todayISO()}`, type: "info", link: "/me/profile" });

@@ -10,10 +10,11 @@ import { DataTable, type Column } from "@/components/common/data-table";
 import { EmployeeCell } from "@/components/common/employee";
 import { ExportMenu } from "@/components/common/export-menu";
 import { EmployeePicker, Field, FileInput, FormDialog, SearchInput, SelectField } from "@/components/common/form";
+import { BOUNDED_PRESETS, PeriodFilter, periodFor, type Period } from "@/components/common/period-filter";
 import { ErrorState, LoadingState, PageHeader, Section, StatCard } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
 import { useConfirm } from "@/components/common/confirm";
-import { f } from "@/data";
+import { db, f } from "@/data";
 import type { Attendance, AttendanceStatus, Employee } from "@/data/types";
 import { useAuth } from "@/hooks/use-auth";
 import { useAction, useRows } from "@/hooks/use-data";
@@ -21,7 +22,7 @@ import { useLookups } from "@/hooks/use-lookups";
 import { summarizeMonth, weeklyOffsFor, type MonthSummary } from "@/lib/attendance";
 import { ATTENDANCE_CODES, ATTENDANCE_STATUSES, labelOf } from "@/lib/constants";
 import { exportExcel, readExcel } from "@/lib/excel";
-import { eachDay, fmtDate, fmtMinutes, fmtMonth, monthEnd, monthStart, parseISODate, todayISO, weekday } from "@/lib/format";
+import { eachDay, fmtDate, fmtMinutes, fmtMonth, monthEnd, parseISODate, todayISO, weekday } from "@/lib/format";
 import { formatEmployeeCode, parseDate } from "@/lib/import-map";
 import { exportTablePdf } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
@@ -495,15 +496,17 @@ interface ImportRow {
   in: string | null;
   out: string | null;
   status: AttendanceStatus | null;
+  remark: string | null;
+  /** Why the row is left out (empty = imported). */
   errors: string[];
 }
 
 const normH = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-const H_CODE = ["employeeid", "empid", "employeecode", "empcode", "code", "id", "empno"];
+const H_CODE = ["employeeid", "empid", "employeecode", "empcode", "code", "id", "empno", "cardno"];
 const H_DATE = ["date", "attendancedate", "day"];
 const H_IN = ["intime", "in", "checkin", "punchin", "timein", "firstin"];
 const H_OUT = ["outtime", "out", "checkout", "punchout", "timeout", "lastout"];
-const H_STATUS = ["status", "attendance", "attendancestatus"];
+const H_STATUS = ["status", "attendance", "attendancestatus", "att", "mark"];
 
 /** "09:30", "9:30 AM", "09:30:00", Excel day fraction "0.395833" -> "HH:mm" */
 function parseTime(v: string): string | null {
@@ -526,17 +529,28 @@ function parseTime(v: string): string | null {
   return `${String(h).padStart(2, "0")}:${String(mi).padStart(2, "0")}`;
 }
 
-function parseStatus(v: string, hasIn: boolean): AttendanceStatus | null {
+/** Sheet code → status, with a remark for codes the HRMS has no status for (OD = on duty, paid as present). */
+function parseStatus(v: string, hasIn: boolean): { status: AttendanceStatus; remark: string | null } | null {
   const s = normH(v);
-  if (!s) return hasIn ? "present" : "absent";
-  if (["p", "present", "pr"].includes(s)) return "present";
-  if (["a", "absent", "ab"].includes(s)) return "absent";
-  if (["hd", "halfday", "half", "h/d"].includes(s)) return "half_day";
-  if (["l", "leave", "onleave", "cl", "sl", "el"].includes(s)) return "on_leave";
-  if (["wo", "weekoff", "weeklyoff", "off"].includes(s)) return "week_off";
-  if (["h", "holiday", "ph"].includes(s)) return "holiday";
+  const st = (status: AttendanceStatus, remark: string | null = null) => ({ status, remark });
+  if (!s) return st(hasIn ? "present" : "absent");
+  if (["p", "present", "pr"].includes(s)) return st("present");
+  if (["od", "onduty", "duty"].includes(s)) return st("present", "On duty (OD)");
+  if (["a", "absent", "ab"].includes(s)) return st("absent");
+  if (["hd", "halfday", "half", "hlf", "hf"].includes(s)) return st("half_day");
+  if (["l", "leave", "onleave", "cl", "sl", "el"].includes(s)) return st("on_leave");
+  if (["wo", "weekoff", "weeklyoff", "off"].includes(s)) return st("week_off");
+  if (["h", "holiday", "ph"].includes(s)) return st("holiday");
   return null;
 }
+
+/** A column without a usable header whose values are attendance codes (P / A / OD / HLF …). */
+function looksLikeStatus(rows: Record<string, string>[], h: string) {
+  const vals = rows.map((r) => (r[h] ?? "").trim()).filter(Boolean);
+  return vals.length >= rows.length * 0.5 && vals.filter((v) => parseStatus(v, false)).length >= vals.length * 0.9;
+}
+
+const REASON = (e: string) => e.replace(/ ".*"$/, "").replace(/^Unknown employee .*/, "Employee ID not in the HRMS");
 
 function ImportAttendance({ onDone }: { onDone: () => void }) {
   const { company } = useAuth();
@@ -545,6 +559,7 @@ function ImportAttendance({ onDone }: { onDone: () => void }) {
   const [rows, setRows] = useState<ImportRow[]>([]);
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
+  const [onlySkipped, setOnlySkipped] = useState(false);
 
   const byCode = useMemo(() => new Map(L.directory.map((d) => [d.employee_code.toUpperCase(), d])), [L.directory]);
 
@@ -552,34 +567,52 @@ function ImportAttendance({ onDone }: { onDone: () => void }) {
     setFile(fl);
     setRows([]);
     setParseError(null);
+    setOnlySkipped(false);
     if (!fl || !company) return;
     setParsing(true);
     try {
       const sheet = await readExcel(fl);
       const find = (aliases: string[]) => sheet.headers.find((h) => aliases.includes(normH(h)));
-      const hc = find(H_CODE), hd = find(H_DATE), hi = find(H_IN), ho = find(H_OUT), hs = find(H_STATUS);
+      const hc = find(H_CODE), hd = find(H_DATE), hi = find(H_IN), ho = find(H_OUT);
       if (!hc || !hd) throw new Error("The file needs at least 'Employee ID' and 'Date' columns.");
-      setRows(
-        sheet.rows.map((r, i) => {
-          const errors: string[] = [];
-          const raw = (r[hc] ?? "").trim();
-          const code = raw ? formatEmployeeCode(raw, company.employee_code_prefix, company.employee_code_padding) : "";
-          const emp = byCode.get(code.toUpperCase()) ?? byCode.get(raw.toUpperCase());
-          if (!raw) errors.push("Missing employee ID");
-          else if (!emp) errors.push(`Unknown employee ${code}`);
-          const date = parseDate(r[hd]);
-          if (!date) errors.push(`Bad date "${r[hd] ?? ""}"`);
-          else if (date > todayISO()) errors.push("Future date");
-          const tin = hi ? parseTime(r[hi] ?? "") : null;
-          const tout = ho ? parseTime(r[ho] ?? "") : null;
-          if (hi && r[hi] && !tin) errors.push(`Bad in-time "${r[hi]}"`);
-          if (ho && r[ho] && !tout) errors.push(`Bad out-time "${r[ho]}"`);
-          const status = parseStatus(hs ? r[hs] ?? "" : "", !!tin);
-          if (!status) errors.push(`Unknown status "${hs ? r[hs] : ""}"`);
-          if (emp && date && (date < (emp.date_of_joining ?? "")) ) errors.push("Before date of joining");
-          return { row: i + 2, code, employeeId: emp?.id ?? null, name: emp?.full_name ?? "—", date, in: tin, out: tout, status, errors };
-        }),
-      );
+      const used = new Set([hc, hd, hi, ho]);
+      const hs = find(H_STATUS) ?? sheet.headers.find((h) => !used.has(h) && looksLikeStatus(sheet.rows, h));
+      const pre: ImportRow[] = sheet.rows.map((r, i) => {
+        const errors: string[] = [];
+        const raw = (r[hc] ?? "").trim();
+        const code = raw ? formatEmployeeCode(raw, company.employee_code_prefix, company.employee_code_padding) : "";
+        const emp = byCode.get(code.toUpperCase()) ?? byCode.get(raw.toUpperCase());
+        if (!raw) errors.push("Missing employee ID");
+        else if (!emp) errors.push(`Unknown employee ${code}`);
+        const date = parseDate(r[hd]);
+        if (!date) errors.push(`Bad date "${r[hd] ?? ""}"`);
+        else if (date > todayISO()) errors.push("Future date");
+        const tin = hi ? parseTime(r[hi] ?? "") : null;
+        const tout = ho ? parseTime(r[ho] ?? "") : null;
+        if (hi && r[hi] && !tin) errors.push(`Bad in-time "${r[hi]}"`);
+        if (ho && r[ho] && !tout) errors.push(`Bad out-time "${r[ho]}"`);
+        const st = parseStatus(hs ? r[hs] ?? "" : "", !!tin);
+        if (!st) errors.push(`Unknown status "${hs ? r[hs] : ""}"`);
+        if (emp && date && date < (emp.date_of_joining ?? "")) errors.push("Before date of joining");
+        return { row: i + 2, code, employeeId: emp?.id ?? null, name: emp?.full_name ?? "—", date, in: tin, out: tout, status: st?.status ?? null, remark: st?.remark ?? null, errors };
+      });
+      // Months locked for payroll can't change; a day on approved leave keeps its leave.
+      const dates = pre.map((r) => r.date).filter((d): d is string => !!d).sort();
+      const [runs, leave] = await Promise.all([
+        db.list("payroll", { filters: [f.eq("attendance_locked", true)] }),
+        dates.length ? db.list("attendance", { filters: [f.gte("date", dates[0]), f.lte("date", dates[dates.length - 1]), f.eq("status", "on_leave")] }) : Promise.resolve({ rows: [] as Attendance[], count: 0 }),
+      ]);
+      const locked = new Set(runs.rows.map((p) => p.month.slice(0, 7)));
+      const onLeave = new Set(leave.rows.filter((a) => a.leave_request_id).map((a) => `${a.employee_id}|${a.date}`));
+      const last = new Map<string, number>();
+      pre.forEach((r, i) => r.employeeId && r.date && last.set(`${r.employeeId}|${r.date}`, i));
+      pre.forEach((r, i) => {
+        if (!r.date || !r.employeeId) return;
+        if (locked.has(r.date.slice(0, 7))) r.errors.push(`${fmtMonth(r.date, true)} is locked for payroll — unlock it in Payroll first`);
+        if (onLeave.has(`${r.employeeId}|${r.date}`)) r.errors.push("On approved leave in the HRMS (leave kept)");
+        if (last.get(`${r.employeeId}|${r.date}`) !== i) r.errors.push("Same employee and date again further down (that row is used)");
+      });
+      setRows(pre);
     } catch (e) {
       setParseError((e as Error).message);
     } finally {
@@ -588,8 +621,30 @@ function ImportAttendance({ onDone }: { onDone: () => void }) {
   };
 
   const valid = rows.filter((r) => !r.errors.length);
+  const summary = useMemo(() => {
+    const ready = rows.filter((r) => !r.errors.length);
+    const dates = ready.map((r) => r.date!).sort();
+    const count = (fn: (r: ImportRow) => boolean) => ready.filter(fn).length;
+    const reasons = new Map<string, number>();
+    for (const r of rows) if (r.errors.length) reasons.set(REASON(r.errors[0]), (reasons.get(REASON(r.errors[0])) ?? 0) + 1);
+    const unknown = [...new Set(rows.filter((r) => r.errors.some((e) => e.startsWith("Unknown employee"))).map((r) => r.code))];
+    return {
+      employees: new Set(ready.map((r) => r.employeeId)).size,
+      from: dates[0] ?? null,
+      to: dates[dates.length - 1] ?? null,
+      present: count((r) => r.status === "present" && !r.remark),
+      onDuty: count((r) => !!r.remark),
+      absent: count((r) => r.status === "absent"),
+      half: count((r) => r.status === "half_day"),
+      other: count((r) => !["present", "absent", "half_day"].includes(r.status ?? "")),
+      noOut: count((r) => !!r.in && !r.out),
+      reasons: [...reasons.entries()].sort((a, b) => b[1] - a[1]),
+      unknown: unknown.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+    };
+  }, [rows]);
+
   const run = useAction(
-    () => markAttendance(company!, valid.map((r) => ({ employee_id: r.employeeId!, date: r.date!, status: r.status!, check_in: r.in, check_out: r.out })), "import"),
+    () => markAttendance(company!, valid.map((r) => ({ employee_id: r.employeeId!, date: r.date!, status: r.status!, check_in: r.in, check_out: r.out, remarks: r.remark })), "import"),
     {
       success: (n) => `Imported ${n} attendance record(s)`,
       onSuccess: () => {
@@ -617,19 +672,26 @@ function ImportAttendance({ onDone }: { onDone: () => void }) {
     { key: "date", header: "Date", cell: (r) => fmtDate(r.date) },
     { key: "in", header: "In", cell: (r) => r.in ?? "—" },
     { key: "out", header: "Out", cell: (r) => r.out ?? "—" },
-    { key: "status", header: "Status", cell: (r) => (r.status ? <StatusBadge status={r.status} label={labelOf(ATTENDANCE_STATUSES, r.status)} /> : "—") },
+    { key: "status", header: "Status", cell: (r) => (r.status ? <span className="flex items-center gap-1.5"><StatusBadge status={r.status} label={labelOf(ATTENDANCE_STATUSES, r.status)} />{r.remark && <span className="text-xs text-muted-foreground">{r.remark}</span>}</span> : "—") },
     {
       key: "check",
-      header: "Validation",
+      header: "Check",
       cell: (r) => (r.errors.length ? <span className="text-xs text-destructive">{r.errors.join("; ")}</span> : <span className="text-xs font-medium text-emerald-600">Ready</span>),
     },
   ];
+  const shown = onlySkipped ? rows.filter((r) => r.errors.length) : rows;
+  const chip = (label: string, value: React.ReactNode, tone?: string) => (
+    <div className="rounded-lg border bg-muted/20 px-3 py-2">
+      <p className="text-[11px] font-medium text-muted-foreground uppercase">{label}</p>
+      <p className={cn("text-lg font-semibold tabular", tone)}>{value}</p>
+    </div>
+  );
 
   return (
     <div className="space-y-5">
       <Section
         title="Import attendance from Excel / CSV"
-        description="Columns: Employee ID · Date · In Time · Out Time · Status (P / A / HD / L / WO / H). Existing records for the same employee & date are overwritten; locked payroll months are rejected."
+        description="Columns: Employee ID · Date · In Time · Out Time · Status (P / A / OD / HD or HLF / L / WO / H; the status column may have no heading). Existing records for the same employee & date are overwritten; days on approved leave and months locked for payroll are left as they are."
         actions={
           <Button variant="outline" size="sm" onClick={template}>
             <Download /> Template
@@ -641,20 +703,51 @@ function ImportAttendance({ onDone }: { onDone: () => void }) {
         </div>
         {parsing && <LoadingState label="Reading file…" />}
         {parseError && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">{parseError}</p>}
+        {rows.length > 0 && (
+          <div className="mt-4 space-y-3">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
+              {chip("Dates", summary.from ? `${fmtDate(summary.from).slice(0, 6)} – ${fmtDate(summary.to).slice(0, 6)}` : "—")}
+              {chip("Employees", summary.employees)}
+              {chip("Ready rows", valid.length, "text-emerald-700 dark:text-emerald-400")}
+              {chip("Skipped rows", rows.length - valid.length, rows.length - valid.length ? "text-amber-700 dark:text-amber-400" : undefined)}
+              {chip("Present", summary.present)}
+              {chip("On duty (OD)", summary.onDuty)}
+              {chip("Absent", summary.absent)}
+              {chip("Half day", summary.half)}
+            </div>
+            {summary.noOut > 0 && <p className="text-xs text-muted-foreground">{summary.noOut} present day(s) have an in-time but no out-time: they are marked present without working hours.</p>}
+            {summary.reasons.length > 0 && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-sm dark:border-amber-900 dark:bg-amber-950/30">
+                <p className="font-medium">Left out</p>
+                <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                  {summary.reasons.map(([why, n]) => <li key={why}>{n} row(s): {why}</li>)}
+                </ul>
+                {summary.unknown.length > 0 && <p className="mt-2 font-mono text-xs break-words text-muted-foreground">Employee IDs not in the HRMS ({summary.unknown.length}): {summary.unknown.join(", ")}</p>}
+              </div>
+            )}
+          </div>
+        )}
       </Section>
 
       {rows.length > 0 && (
         <Section
           title={`Preview · ${rows.length} row(s)`}
-          description={`${valid.length} ready · ${rows.length - valid.length} with errors (skipped)`}
+          description={`${valid.length} ready · ${rows.length - valid.length} left out`}
           contentClassName="p-0"
           actions={
-            <Button size="sm" onClick={() => run.mutateAsync(undefined)} disabled={!valid.length || run.isPending}>
-              <FileUp /> Import {valid.length} row(s)
-            </Button>
+            <>
+              {rows.length > valid.length && (
+                <Button size="sm" variant="outline" onClick={() => setOnlySkipped((v) => !v)}>
+                  {onlySkipped ? "Show all rows" : "Show left-out rows"}
+                </Button>
+              )}
+              <Button size="sm" onClick={() => run.mutateAsync(undefined)} disabled={!valid.length || run.isPending}>
+                <FileUp /> Import {valid.length} row(s)
+              </Button>
+            </>
           }
         >
-          <DataTable columns={columns} rows={rows} rowKey={(r) => String(r.row)} dense />
+          <DataTable columns={columns} rows={shown} rowKey={(r) => String(r.row)} dense />
         </Section>
       )}
     </div>
@@ -669,14 +762,16 @@ function Records({ canEdit, canDelete }: { canEdit: boolean; canDelete: boolean 
   const { company } = useAuth();
   const L = useLookups();
   const confirm = useConfirm();
-  const [from, setFrom] = useState(monthStart(todayISO()));
-  const [to, setTo] = useState(todayISO());
+  const [dates, setDates] = useState<Period>(() => periodFor("month"));
+  const { from, to } = dates;
   const [emp, setEmp] = useState<string | null>(null);
   const [status, setStatus] = useState("");
+  const [dept, setDept] = useState("");
   const [editing, setEditing] = useState<Attendance | null>(null);
 
   const filters = [f.gte("date", from), f.lte("date", to), ...(emp ? [f.eq("employee_id", emp)] : []), ...(status ? [f.eq("status", status)] : [])];
   const q = useRows("attendance", { filters, order: [{ col: "date", asc: false }] });
+  const rows = useMemo(() => (dept ? q.rows.filter((r) => L.emp(r.employee_id)?.department_id === dept) : q.rows), [q.rows, dept, L]);
 
   const del = useAction((id: string) => deleteAttendance(id), { success: "Attendance record deleted" });
   const save = useAction((r: MarkRow) => markAttendance(company!, [r]), { success: "Attendance updated" });
@@ -730,17 +825,17 @@ function Records({ canEdit, canDelete }: { canEdit: boolean; canDelete: boolean 
   return (
     <Section
       title="Attendance records"
-      description={`${q.data?.count ?? 0} record(s)`}
+      description={q.isLoading ? `Loading… · ${fmtDate(from)} – ${fmtDate(to)}` : `${rows.length} record(s) · ${fmtDate(from)} – ${fmtDate(to)}`}
       contentClassName="p-0"
       actions={
         <ExportMenu
           entity="attendance records"
-          disabled={!q.rows.length}
+          disabled={!rows.length}
           onExcel={() =>
             exportExcel(`attendance-${from}-to-${to}`, [
               {
                 name: "Attendance",
-                rows: q.rows.map((r) => ({
+                rows: rows.map((r) => ({
                   "Employee ID": L.emp(r.employee_id)?.employee_code ?? "",
                   Name: L.empName(r.employee_id),
                   Date: r.date,
@@ -758,12 +853,12 @@ function Records({ canEdit, canDelete }: { canEdit: boolean; canDelete: boolean 
         />
       }
     >
-      <div className="grid grid-cols-1 gap-3 border-b p-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Field label="From">
-          <Input type="date" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} />
+      <div className="grid grid-cols-1 gap-3 border-b p-4 sm:grid-cols-2 lg:grid-cols-[auto_1fr_1fr_1fr] [&>*]:min-w-0">
+        <Field label="Date" className="sm:col-span-2 lg:col-span-1">
+          <PeriodFilter value={dates} onChange={setDates} noun="Dates" presets={BOUNDED_PRESETS} />
         </Field>
-        <Field label="To">
-          <Input type="date" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} />
+        <Field label="Department">
+          <SelectField value={dept} onChange={setDept} options={L.deptOptions} allLabel="All departments" />
         </Field>
         <Field label="Employee">
           <EmployeePicker value={emp} onChange={setEmp} placeholder="All employees" />
@@ -772,7 +867,7 @@ function Records({ canEdit, canDelete }: { canEdit: boolean; canDelete: boolean 
           <SelectField value={status} onChange={setStatus} options={ATTENDANCE_STATUSES} allLabel="All statuses" />
         </Field>
       </div>
-      <DataTable columns={columns} rows={q.rows} rowKey={(r) => r.id} loading={q.isLoading} error={q.error} onRetry={() => q.refetch()} empty={{ title: "No attendance records in this range", icon: CalendarDays }} />
+      <DataTable columns={columns} rows={rows} rowKey={(r) => r.id} loading={q.isLoading} error={q.error} onRetry={() => q.refetch()} empty={{ title: "No attendance records in this range", icon: CalendarDays }} />
       <FormDialog
         open={!!editing}
         onOpenChange={(o) => !o && setEditing(null)}

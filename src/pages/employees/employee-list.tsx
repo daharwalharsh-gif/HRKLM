@@ -10,12 +10,12 @@ import { Card } from "@/components/ui/card";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { useConfirm } from "@/components/common/confirm";
 import { DataTable, type Column } from "@/components/common/data-table";
 import { EmployeeAvatar } from "@/components/common/employee";
 import { ExportMenu } from "@/components/common/export-menu";
 import { FormDialog, SearchInput, SelectField } from "@/components/common/form";
+import { PeriodFilter, type PeriodPreset } from "@/components/common/period-filter";
 import { PageHeader } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
 import { db, f, type Filter as DbFilter } from "@/data";
@@ -31,8 +31,8 @@ import { cn } from "@/lib/utils";
 import { bulkUpdate, changeStatus, deleteEmployee } from "@/services/employees";
 import { ImportEmployeesDialog } from "./import-dialog";
 
-type Filters = { q: string; dept: string; branch: string; desig: string; status: string; type: string; from: string; to: string };
-const EMPTY: Filters = { q: "", dept: "", branch: "", desig: "", status: "", type: "", from: "", to: "" };
+type Filters = { q: string; dept: string; branch: string; desig: string; status: string; type: string; jp: PeriodPreset; from: string; to: string };
+const EMPTY: Filters = { q: "", dept: "", branch: "", desig: "", status: "", type: "", jp: "any", from: "", to: "" };
 
 function toDbFilters(fl: Filters): DbFilter[] {
   const out: DbFilter[] = [];
@@ -67,7 +67,7 @@ export function EmployeeListPage() {
   const [bulk, setBulk] = useState<null | "status" | "department" | "shift" | "manager" | "branch">(null);
   const [statusFor, setStatusFor] = useState<Employee | null>(null);
 
-  const set = (k: keyof Filters, v: string) => {
+  const set = (k: Exclude<keyof Filters, "jp">, v: string) => {
     setFl((s) => ({ ...s, [k]: v }));
     setPage(0);
   };
@@ -98,7 +98,7 @@ export function EmployeeListPage() {
     onSuccess: () => setSelected(new Set()),
   });
 
-  const activeFilters = Object.entries(fl).filter(([k, v]) => k !== "q" && v).length;
+  const activeFilters = Object.entries(fl).filter(([k, v]) => k !== "q" && k !== "jp" && k !== "to" && v).length;
 
   const fetchAll = async (onlySelected = false) => {
     const { rows } = await db.list("employees", {
@@ -296,18 +296,19 @@ export function EmployeeListPage() {
             )}
           </div>
           {showFilters && (
-            <div className="grid grid-cols-1 gap-2 rounded-lg bg-muted/40 p-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="grid grid-cols-1 gap-2 rounded-lg bg-muted/40 p-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto]">
               <SelectField value={fl.branch} onChange={(v) => set("branch", v)} options={L.branchOptions} allLabel="All branches" />
               <SelectField value={fl.desig} onChange={(v) => set("desig", v)} options={L.desigOptions} allLabel="All designations" />
               <SelectField value={fl.type} onChange={(v) => set("type", v)} options={EMPLOYMENT_TYPES} allLabel="All employment types" />
-              <div className="flex items-center gap-2">
-                <span className="text-xs whitespace-nowrap text-muted-foreground">Joined from</span>
-                <Input type="date" value={fl.from} onChange={(e) => set("from", e.target.value)} />
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-muted-foreground">to</span>
-                <Input type="date" value={fl.to} onChange={(e) => set("to", e.target.value)} />
-              </div>
+              <PeriodFilter
+                className="sm:col-span-2 lg:col-span-1"
+                value={{ preset: fl.jp, from: fl.from, to: fl.to }}
+                onChange={(p) => {
+                  setFl((s) => ({ ...s, jp: p.preset, from: p.from, to: p.to }));
+                  setPage(0);
+                }}
+                noun="Joined"
+              />
             </div>
           )}
           {selected.size > 0 && (

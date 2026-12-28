@@ -32,7 +32,7 @@ export const LOCAL_DB_VERSION = 4;
 export const LOCAL_TABLES: TableName[] = [
   "companies", "branches", "departments", "designations", "shifts", "roles", "permissions", "users", "employees", "employee_financials",
   "salary_structures", "attendance", "leave_types", "leave_balances", "leave_requests", "leave_register", "holidays", "salary_components", "payroll", "payslips",
-  "documents", "performance", "tasks", "expenses", "assets", "helpdesk_tickets", "exit_requests", "workflows", "notifications", "audit_logs", "announcements",
+  "documents", "performance", "tasks", "expenses", "assets", "helpdesk_tickets", "exit_requests", "workflows", "notifications", "audit_logs", "announcements", "bonus_register",
 ];
 
 /** Pseudo-table name the engine uses when it changes a login credential. */
@@ -47,6 +47,7 @@ const UNIQUES: Partial<Record<TableName, string[][]>> = {
   attendance: [["employee_id", "date"]],
   leave_balances: [["employee_id", "leave_type_id", "year"]],
   leave_register: [["employee_id", "year", "month"]],
+  bonus_register: [["employee_id", "fy_start"]],
   payroll: [["company_id", "month"]],
   payslips: [["payroll_id", "employee_id"]],
   permissions: [["role_id", "module"]],
