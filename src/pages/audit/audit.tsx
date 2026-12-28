@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { History, RotateCcw } from "lucide-react";
+import { ArchiveRestore, History, Loader2, RotateCcw } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { DataTable, type Column } from "@/components/common/data-table";
@@ -9,6 +10,9 @@ import { EmployeePicker, Field, SearchInput, SelectField } from "@/components/co
 import { PeriodFilter, periodFor, type Period } from "@/components/common/period-filter";
 import { InfoGrid, PageHeader, Section } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
+import { useConfirm } from "@/components/common/confirm";
+import { canRestore, restoreDeleted, type RestoreResult } from "@/services/audit-restore";
+import { useQueryClient } from "@tanstack/react-query";
 import { db, f, type Filter } from "@/data";
 import type { AuditLog } from "@/data/types";
 import { useAuth } from "@/hooks/use-auth";
@@ -39,6 +43,9 @@ const fmtVal = (v: unknown): string => {
 export function AuditPage() {
   const L = useLookups();
   const { can, company } = useAuth();
+  const confirm = useConfirm();
+  const qc = useQueryClient();
+  const [restoring, setRestoring] = useState<string | null>(null);
   const [dates, setDates] = useState<Period>(() => periodFor("30d"));
   const { from, to } = dates;
   const [entity, setEntity] = useState("");
@@ -72,6 +79,38 @@ export function AuditPage() {
     setPage(0);
   };
 
+  const report = (r: RestoreResult) => {
+    qc.invalidateQueries();
+    const parts = [`${r.restored} record(s) restored`];
+    if (r.already) parts.push(`${r.already} were already there`);
+    if (r.failed.length) parts.push(`${r.failed.length} could not be restored: ${[...new Set(r.failed.map((x) => x.reason))].slice(0, 2).join("; ")}`);
+    (r.failed.length ? toast.warning : toast.success)(parts.join(" · "), { duration: 10000 });
+  };
+  const restoreOne = async (l: AuditLog) => {
+    setRestoring(l.id);
+    try {
+      report(await restoreDeleted([l]));
+    } finally {
+      setRestoring(null);
+    }
+  };
+  const restoreAll = async () => {
+    const list = (await fetchAll()).filter(canRestore);
+    if (!list.length) return toast.info("No restorable deletions for these filters (attendance, holidays and tasks can be restored).");
+    const ok = await confirm({
+      title: `Restore ${list.length} deleted record(s)?`,
+      description: "Every attendance, holiday and task deletion matching the current filters is put back exactly as it was. Records that already exist again are left alone.",
+      confirmText: "Restore",
+    });
+    if (!ok) return;
+    setRestoring("all");
+    try {
+      report(await restoreDeleted(list, (d, t) => toast.loading(`Restoring ${d} of ${t}…`, { id: "restore" })));
+    } finally {
+      toast.dismiss("restore");
+      setRestoring(null);
+    }
+  };
   const fetchAll = async () => (await db.list("audit_logs", { filters, order: [{ col: "created_at", asc: false }] })).rows;
   const exportRows = (list: AuditLog[]) =>
     list.map((l) => {
@@ -163,6 +202,14 @@ export function AuditPage() {
             </div>
           </Field>
         </div>
+        {action === "delete" && can("attendance", "edit") && (
+          <div className="flex flex-col gap-2 border-b bg-amber-50/60 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between dark:bg-amber-950/20">
+            <p className="text-muted-foreground">Deleted something by mistake? Attendance, holiday and task deletions shown here can be put back exactly as they were.</p>
+            <Button size="sm" onClick={restoreAll} disabled={!!restoring || !(q.data?.count ?? 0)}>
+              {restoring === "all" ? <Loader2 className="animate-spin" /> : <ArchiveRestore />} Restore deleted records
+            </Button>
+          </div>
+        )}
         <DataTable
           columns={columns}
           rows={rows}
@@ -198,6 +245,11 @@ export function AuditPage() {
                     ...(open.summary ? [{ label: "Summary", value: open.summary, full: true }] : []),
                   ]}
                 />
+                {canRestore(open) && can("attendance", "edit") && (
+                  <Button onClick={() => restoreOne(open)} disabled={!!restoring} className="w-full">
+                    {restoring === open.id ? <Loader2 className="animate-spin" /> : <ArchiveRestore />} Restore this record
+                  </Button>
+                )}
                 <div>
                   <p className="mb-2 text-sm font-semibold">{open.action === "update" ? "Changed fields" : open.action === "delete" ? "Deleted values" : "Recorded values"}</p>
                   {!keys.length ? (
