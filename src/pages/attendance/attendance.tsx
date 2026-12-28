@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, BarChart3, CalendarCheck2, CalendarDays, CheckCheck, ClipboardList, Clock, Download, FileUp, Lock, Pencil, Save, Trash2, Upload, UserCheck, UserMinus, UserX, Users,
+  AlertTriangle, BarChart3, Fingerprint, CalendarCheck2, CalendarDays, CheckCheck, ClipboardList, Clock, Download, FileUp, Lock, Pencil, Save, Trash2, Upload, UserCheck, UserMinus, UserX, Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,7 +19,7 @@ import type { Attendance, AttendanceStatus, Employee } from "@/data/types";
 import { useAuth } from "@/hooks/use-auth";
 import { useAction, useRows } from "@/hooks/use-data";
 import { useLookups } from "@/hooks/use-lookups";
-import { summarizeMonth, weeklyOffsFor, type MonthSummary } from "@/lib/attendance";
+import { MISSED_PUNCH_LABEL, missedPunch, summarizeMonth, weeklyOffsFor, type MonthSummary } from "@/lib/attendance";
 import { ATTENDANCE_CODES, ATTENDANCE_STATUSES, labelOf } from "@/lib/constants";
 import { exportExcel, readExcel } from "@/lib/excel";
 import { eachDay, fmtDate, fmtMinutes, fmtMonth, monthEnd, parseISODate, todayISO, weekday } from "@/lib/format";
@@ -99,6 +99,7 @@ function DailyRegister({ canEdit }: { canEdit: boolean }) {
   const [branch, setBranch] = useState("");
   const [search, setSearch] = useState("");
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [onlyMissed, setOnlyMissed] = useState(false);
 
   const emps = useEmployees();
   const att = useRows("attendance", { filters: [f.eq("date", date)] });
@@ -113,8 +114,13 @@ function DailyRegister({ canEdit }: { canEdit: boolean }) {
     return emps.rows
       .filter((e) => isEmployedOn(e, date))
       .filter((e) => (!dept || e.department_id === dept) && (!branch || e.branch_id === branch))
-      .filter((e) => !t || e.full_name.toLowerCase().includes(t) || e.employee_code.toLowerCase().includes(t));
-  }, [emps.rows, date, dept, branch, search]);
+      .filter((e) => !t || e.full_name.toLowerCase().includes(t) || e.employee_code.toLowerCase().includes(t))
+      .filter((e) => {
+        if (!onlyMissed) return true;
+        const r = recordBy.get(e.id);
+        return !!r && !!missedPunch(r, todayISO());
+      });
+  }, [emps.rows, date, dept, branch, search, onlyMissed, recordBy]);
 
   const base = (e: Employee): Draft => {
     const r = recordBy.get(e.id);
@@ -124,7 +130,7 @@ function DailyRegister({ canEdit }: { canEdit: boolean }) {
   const isWorkingDay = (e: Employee) => !isHoliday && !offsFor(e).includes(weekday(date));
 
   const kpi = useMemo(() => {
-    const k = { present: 0, absent: 0, leave: 0, late: 0, unmarked: 0 };
+    const k = { present: 0, absent: 0, leave: 0, late: 0, unmarked: 0, missed: 0 };
     for (const e of employees) {
       const r = recordBy.get(e.id);
       if (!r) {
@@ -135,6 +141,7 @@ function DailyRegister({ canEdit }: { canEdit: boolean }) {
       if (r.status === "absent") k.absent++;
       if (r.status === "on_leave") k.leave++;
       if ((r.late_minutes ?? 0) > 0) k.late++;
+      if (missedPunch(r, todayISO())) k.missed++;
     }
     return k;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -242,6 +249,7 @@ function DailyRegister({ canEdit }: { canEdit: boolean }) {
           <div className="text-xs whitespace-nowrap">
             <p className="tabular">{r?.work_minutes ? fmtMinutes(r.work_minutes) : "—"}</p>
             {(r?.late_minutes ?? 0) > 0 && <p className="text-amber-600">Late {r!.late_minutes}m</p>}
+            {r && missedPunch(r, todayISO()) && <p className="font-medium text-orange-600">{MISSED_PUNCH_LABEL[missedPunch(r, todayISO())!]}</p>}
           </div>
         );
       },
@@ -260,12 +268,13 @@ function DailyRegister({ canEdit }: { canEdit: boolean }) {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <StatCard label="Present" value={kpi.present} icon={UserCheck} tone="green" loading={att.isLoading} />
         <StatCard label="Absent" value={kpi.absent} icon={UserX} tone="red" loading={att.isLoading} />
         <StatCard label="On leave" value={kpi.leave} icon={UserMinus} tone="violet" loading={att.isLoading} />
         <StatCard label="Late" value={kpi.late} icon={Clock} tone="amber" loading={att.isLoading} />
         <StatCard label="Not marked" value={kpi.unmarked} icon={AlertTriangle} tone="slate" loading={att.isLoading} hint={`of ${employees.length} employees`} />
+        <StatCard label="Missed punch" value={kpi.missed} icon={Fingerprint} tone="amber" loading={att.isLoading} hint={onlyMissed ? "Showing only these · click to show all" : "In or out punch missing · click to filter"} onClick={() => setOnlyMissed((v) => !v)} />
       </div>
 
       <Section
@@ -347,6 +356,16 @@ function MonthlyRegister() {
   const leaves = useRows("leave_requests", { filters: [f.eq("status", "approved"), f.lte("from_date", end), f.gte("to_date", start)] });
 
   const days = useMemo(() => eachDay(start, end), [start, end]);
+  const missed = useMemo(() => {
+    const t = todayISO();
+    const m = new Map<string, NonNullable<ReturnType<typeof missedPunch>>>();
+    for (const a of att.rows) {
+      const x = missedPunch(a, t);
+      if (x) m.set(`${a.employee_id}|${a.date}`, x);
+    }
+    return m;
+  }, [att.rows]);
+  const missedCount = (empId: string) => days.reduce((n, d) => n + (missed.has(`${empId}|${d}`) ? 1 : 0), 0);
 
   const rows: RegisterRow[] = useMemo(() => {
     if (!company) return [];
@@ -381,7 +400,7 @@ function MonthlyRegister() {
     rows.map(({ e, s }) => {
       const o: Record<string, string | number> = { "Employee ID": e.employee_code, Name: e.full_name, Department: L.dept(e.department_id) };
       for (const d of days) o[d.slice(8)] = code(s.days[d]);
-      Object.assign(o, { P: s.present, HD: s.half_days, A: s.absent, L: s.paid_leave + s.unpaid_leave, Payable: s.payable_days, LOP: s.lop_days, Late: s.late_count });
+      Object.assign(o, { P: s.present, HD: s.half_days, A: s.absent, L: s.paid_leave + s.unpaid_leave, Payable: s.payable_days, LOP: s.lop_days, Late: s.late_count, "Missed punch": missedCount(e.id) });
       return o;
     });
 
@@ -391,7 +410,7 @@ function MonthlyRegister() {
   return (
     <Section
       title={`Monthly attendance register · ${fmtMonth(start, true)}`}
-      description="P present · HD half day · A absent · L leave · H holiday · WO week off · · upcoming"
+      description={<>P present · HD half day · A absent · L leave · H holiday · WO week off · · upcoming · <span className="font-medium text-orange-600">◥ missed punch</span> (MP = count)</>}
       contentClassName="p-0"
       actions={
         <ExportMenu
@@ -444,7 +463,7 @@ function MonthlyRegister() {
                     </th>
                   );
                 })}
-                {["P", "HD", "A", "L", "Pay", "LOP", "Late"].map((h) => (
+                {["P", "HD", "A", "L", "Pay", "LOP", "Late", "MP"].map((h) => (
                   <th key={h} className="min-w-[40px] bg-secondary px-1 text-center font-semibold">{h}</th>
                 ))}
               </tr>
@@ -458,10 +477,12 @@ function MonthlyRegister() {
                   </td>
                   {days.map((d) => {
                     const st = s.days[d];
+                    const mp = missed.get(`${e.id}|${d}`);
                     return (
                       <td key={d} className="p-0.5 text-center">
-                        <span className={cn("flex h-6 items-center justify-center rounded text-[10px] font-semibold", CELL_STYLE[st])} title={`${fmtDate(d)} · ${labelOf(ATTENDANCE_STATUSES, st)}`}>
+                        <span className={cn("relative flex h-6 items-center justify-center overflow-hidden rounded text-[10px] font-semibold", CELL_STYLE[st], mp && "ring-1 ring-orange-400")} title={`${fmtDate(d)} · ${labelOf(ATTENDANCE_STATUSES, st)}${mp ? ` · ${MISSED_PUNCH_LABEL[mp]}` : ""}`}>
                           {code(st)}
+                          {mp && <span aria-label={MISSED_PUNCH_LABEL[mp]} className="absolute top-0 right-0 size-0 border-t-[7px] border-l-[7px] border-t-orange-500 border-l-transparent" />}
                         </span>
                       </td>
                     );
@@ -473,6 +494,7 @@ function MonthlyRegister() {
                   <td className="text-center font-semibold tabular">{s.payable_days}</td>
                   <td className="text-center tabular">{s.lop_days}</td>
                   <td className="text-center text-amber-600 tabular">{s.late_count}</td>
+                  <td className="text-center font-medium text-orange-600 tabular">{missedCount(e.id) || ""}</td>
                 </tr>
               ))}
             </tbody>
@@ -758,6 +780,8 @@ function ImportAttendance({ onDone }: { onDone: () => void }) {
 /* Records                                                             */
 /* ------------------------------------------------------------------ */
 
+const MISSED = "__missed_punch";
+
 function Records({ canEdit, canDelete }: { canEdit: boolean; canDelete: boolean }) {
   const { company } = useAuth();
   const L = useLookups();
@@ -769,9 +793,12 @@ function Records({ canEdit, canDelete }: { canEdit: boolean; canDelete: boolean 
   const [dept, setDept] = useState("");
   const [editing, setEditing] = useState<Attendance | null>(null);
 
-  const filters = [f.gte("date", from), f.lte("date", to), ...(emp ? [f.eq("employee_id", emp)] : []), ...(status ? [f.eq("status", status)] : [])];
+  const filters = [f.gte("date", from), f.lte("date", to), ...(emp ? [f.eq("employee_id", emp)] : []), ...(status && status !== MISSED ? [f.eq("status", status)] : [])];
   const q = useRows("attendance", { filters, order: [{ col: "date", asc: false }] });
-  const rows = useMemo(() => (dept ? q.rows.filter((r) => L.emp(r.employee_id)?.department_id === dept) : q.rows), [q.rows, dept, L]);
+  const rows = useMemo(() => {
+    const t = todayISO();
+    return q.rows.filter((r) => (!dept || L.emp(r.employee_id)?.department_id === dept) && (status !== MISSED || !!missedPunch(r, t)));
+  }, [q.rows, dept, status, L]);
 
   const del = useAction((id: string) => deleteAttendance(id), { success: "Attendance record deleted" });
   const save = useAction((r: MarkRow) => markAttendance(company!, [r]), { success: "Attendance updated" });
@@ -780,8 +807,8 @@ function Records({ canEdit, canDelete }: { canEdit: boolean; canDelete: boolean 
     { key: "emp", header: "Employee", cell: (r) => <EmployeeCell id={r.employee_id} />, sort: (r) => L.empName(r.employee_id) },
     { key: "date", header: "Date", cell: (r) => <span className="whitespace-nowrap">{fmtDate(r.date)}<span className="ml-1 text-xs text-muted-foreground">{["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][parseISODate(r.date).getDay()]}</span></span>, sort: (r) => r.date },
     { key: "status", header: "Status", cell: (r) => <StatusBadge status={r.status} label={labelOf(ATTENDANCE_STATUSES, r.status)} />, sort: (r) => r.status },
-    { key: "in", header: "In", cell: (r) => <span className="tabular">{timeOf(r.check_in) || "—"}</span> },
-    { key: "out", header: "Out", cell: (r) => <span className="tabular">{timeOf(r.check_out) || "—"}</span> },
+    { key: "in", header: "In", cell: (r) => (missedPunch(r, todayISO()) === "in" ? <span className="font-medium text-orange-600">Missing</span> : <span className="tabular">{timeOf(r.check_in) || "—"}</span>) },
+    { key: "out", header: "Out", cell: (r) => (missedPunch(r, todayISO()) === "out" ? <span className="font-medium text-orange-600">Missing</span> : <span className="tabular">{timeOf(r.check_out) || "—"}</span>) },
     { key: "hours", header: "Worked", cell: (r) => <span className="tabular">{r.work_minutes ? fmtMinutes(r.work_minutes) : "—"}</span>, sort: (r) => r.work_minutes ?? 0 },
     { key: "late", header: "Late", cell: (r) => ((r.late_minutes ?? 0) > 0 ? <span className="text-amber-600 tabular">{r.late_minutes}m</span> : "—"), sort: (r) => r.late_minutes ?? 0 },
     { key: "source", header: "Source", cell: (r) => <span className="text-xs text-muted-foreground capitalize">{r.source}</span> },
@@ -844,6 +871,7 @@ function Records({ canEdit, canDelete }: { canEdit: boolean; canDelete: boolean 
                   Out: timeOf(r.check_out),
                   "Worked (min)": r.work_minutes ?? "",
                   "Late (min)": r.late_minutes ?? 0,
+                  "Missed punch": (() => { const m = missedPunch(r, todayISO()); return m ? MISSED_PUNCH_LABEL[m] : ""; })(),
                   Source: r.source,
                   Remarks: r.remarks ?? "",
                 })),
@@ -864,7 +892,7 @@ function Records({ canEdit, canDelete }: { canEdit: boolean; canDelete: boolean 
           <EmployeePicker value={emp} onChange={setEmp} placeholder="All employees" />
         </Field>
         <Field label="Status">
-          <SelectField value={status} onChange={setStatus} options={ATTENDANCE_STATUSES} allLabel="All statuses" />
+          <SelectField value={status} onChange={setStatus} options={[...ATTENDANCE_STATUSES, { value: MISSED, label: "Missed punch (in or out)" }]} allLabel="All statuses" />
         </Field>
       </div>
       <DataTable columns={columns} rows={rows} rowKey={(r) => r.id} loading={q.isLoading} error={q.error} onRetry={() => q.refetch()} empty={{ title: "No attendance records in this range", icon: CalendarDays }} />

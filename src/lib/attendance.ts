@@ -236,3 +236,18 @@ export function attendanceRate(t: Pick<Tally, "working" | "leave" | "present" | 
   const base = t.working - t.leave;
   return base > 0 ? Math.round(((t.present + t.half / 2) / base) * 1000) / 10 : null;
 }
+
+/**
+ * A missed punch: a present / half-day record with only one of the two punches. "out" means the
+ * employee punched in but never out (only flagged once the day is over: today they may still be
+ * at work); "in" means an out-punch with no in-punch. Days marked without any times (OD, manual
+ * entry) are not missed punches.
+ */
+export type MissedPunch = "in" | "out";
+export function missedPunch(r: Pick<Attendance, "status" | "date" | "check_in" | "check_out">, today: string): MissedPunch | null {
+  if (r.status !== "present" && r.status !== "half_day") return null;
+  if (r.check_in && !r.check_out) return r.date < today ? "out" : null;
+  if (!r.check_in && r.check_out) return "in";
+  return null;
+}
+export const MISSED_PUNCH_LABEL: Record<MissedPunch, string> = { in: "In-punch missing", out: "Out-punch missing" };

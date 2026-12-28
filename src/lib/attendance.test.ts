@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Shift } from "@/data/types";
 import { DEFAULT_COMPANY_SETTINGS } from "./constants";
-import { attendanceRate, computeWork, countLeaveDays, emptyTally, reportCell, summarizeMonth, tallyDay, weekStart, weeklyOffsFor } from "./attendance";
+import { attendanceRate, computeWork, countLeaveDays, emptyTally, missedPunch, reportCell, summarizeMonth, tallyDay, weekStart, weeklyOffsFor } from "./attendance";
 
 const settings = DEFAULT_COMPANY_SETTINGS;
 const shift = {
@@ -128,5 +128,20 @@ describe("daily / weekly report rules", () => {
     expect(t).toMatchObject({ working: 5, present: 1, half: 1, absent: 1, leave: 1, notMarked: 1, late: 1, minutes: 720 });
     expect(attendanceRate(t)).toBe(37.5); // (1 + ½) ÷ (5 − 1 on leave)
     expect(attendanceRate(emptyTally())).toBeNull();
+  });
+});
+
+describe("missed punch", () => {
+  const rec = (status: string, check_in: string | null, check_out: string | null, date = "2026-12-01") => ({ status: status as never, date, check_in, check_out });
+  it("flags a day with only one punch", () => {
+    expect(missedPunch(rec("present", "2026-12-01T09:00:00", null), "2026-12-28")).toBe("out");
+    expect(missedPunch(rec("present", null, "2026-12-01T17:30:00"), "2026-12-28")).toBe("in");
+    expect(missedPunch(rec("half_day", "2026-12-01T09:00:00", null), "2026-12-28")).toBe("out");
+  });
+  it("ignores complete days, days without times, absences and today", () => {
+    expect(missedPunch(rec("present", "2026-12-01T09:00:00", "2026-12-01T17:30:00"), "2026-12-28")).toBeNull();
+    expect(missedPunch(rec("present", null, null), "2026-12-28")).toBeNull();
+    expect(missedPunch(rec("absent", "2026-12-01T09:00:00", null), "2026-12-28")).toBeNull();
+    expect(missedPunch(rec("present", "2026-12-28T09:00:00", null, "2026-12-28"), "2026-12-28")).toBeNull();
   });
 });
