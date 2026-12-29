@@ -70,7 +70,7 @@ export function AttendancePage() {
           <TabsTrigger value="records"><Clock /> Records</TabsTrigger>
         </TabsList>
         <TabsContent value="daily"><DailyRegister canEdit={canEdit} /></TabsContent>
-        <TabsContent value="monthly"><MonthlyRegister /></TabsContent>
+        <TabsContent value="monthly"><MonthlyRegister canEdit={canEdit} /></TabsContent>
         <TabsContent value="reports"><AttendanceReports /></TabsContent>
         {canEdit && <TabsContent value="import"><ImportAttendance onDone={() => setTab("records")} /></TabsContent>}
         <TabsContent value="records"><Records canEdit={canEdit} canDelete={can("attendance", "delete")} /></TabsContent>
@@ -341,19 +341,31 @@ interface RegisterRow {
   s: MonthSummary;
 }
 
-function MonthlyRegister() {
+interface CellEdit {
+  e: Employee;
+  date: string;
+  rec: Attendance | null;
+}
+
+function MonthlyRegister({ canEdit }: { canEdit: boolean }) {
   const { company } = useAuth();
   const L = useLookups();
   const offsFor = useOffsFor();
   const [month, setMonth] = useState(todayISO().slice(0, 7));
   const [dept, setDept] = useState("");
   const [search, setSearch] = useState("");
+  const [editing, setEditing] = useState<CellEdit | null>(null);
   const start = `${month}-01`;
   const end = monthEnd(start);
 
   const emps = useEmployees();
   const att = useRows("attendance", { filters: [f.gte("date", start), f.lte("date", end)] });
   const leaves = useRows("leave_requests", { filters: [f.eq("status", "approved"), f.lte("from_date", end), f.gte("to_date", start)] });
+  // A month locked for payroll can't change until the payroll run is unlocked.
+  const lockRuns = useRows("payroll", { filters: [f.eq("month", start), f.eq("attendance_locked", true)] }, canEdit);
+  const monthLocked = lockRuns.rows.length > 0;
+  const recordAt = useMemo(() => new Map(att.rows.map((a) => [`${a.employee_id}|${a.date}`, a])), [att.rows]);
+  const save = useAction((r: MarkRow) => markAttendance(company!, [r]), { success: "Attendance updated" });
 
   const days = useMemo(() => eachDay(start, end), [start, end]);
   const missed = useMemo(() => {
@@ -406,11 +418,23 @@ function MonthlyRegister() {
 
   const loading = emps.isLoading || att.isLoading;
   const err = emps.error || att.error;
+  const today = todayISO();
+  const editable = (st: string, d: string, rec: Attendance | null) => canEdit && !monthLocked && d <= today && st !== "not_employed" && !rec?.is_locked;
 
   return (
     <Section
       title={`Monthly attendance register · ${fmtMonth(start, true)}`}
-      description={<>P present · HD half day · A absent · L leave · H holiday · WO week off · · upcoming · <span className="font-medium text-orange-600">◥ missed punch</span> (MP = count)</>}
+      description={
+        <>
+          P present · HD half day · A absent · L leave · H holiday · WO week off · · upcoming · <span className="font-medium text-orange-600">◥ missed punch</span> (MP = count)
+          {canEdit &&
+            (monthLocked ? (
+              <span className="ml-1 inline-flex items-center gap-1 font-medium text-foreground"><Lock className="size-3" /> Locked for payroll — unlock it in Payroll to edit</span>
+            ) : (
+              <span className="ml-1 inline-flex items-center gap-1 font-medium text-primary"><Pencil className="size-3" /> Click a day to edit it</span>
+            ))}
+        </>
+      }
       contentClassName="p-0"
       actions={
         <ExportMenu
@@ -478,12 +502,25 @@ function MonthlyRegister() {
                   {days.map((d) => {
                     const st = s.days[d];
                     const mp = missed.get(`${e.id}|${d}`);
+                    const rec = recordAt.get(`${e.id}|${d}`) ?? null;
+                    const canClick = editable(st, d, rec);
+                    const title = `${e.full_name} · ${fmtDate(d)} · ${labelOf(ATTENDANCE_STATUSES, st)}${mp ? ` · ${MISSED_PUNCH_LABEL[mp]}` : ""}${rec?.is_locked ? " · locked for payroll" : canClick ? " · click to edit" : ""}`;
+                    const cls = cn("relative flex h-6 w-full items-center justify-center overflow-hidden rounded text-[10px] font-semibold", CELL_STYLE[st], mp && "ring-1 ring-orange-400");
+                    const inner = (
+                      <>
+                        {code(st)}
+                        {mp && <span aria-label={MISSED_PUNCH_LABEL[mp]} className="absolute top-0 right-0 size-0 border-t-[7px] border-l-[7px] border-t-orange-500 border-l-transparent" />}
+                      </>
+                    );
                     return (
                       <td key={d} className="p-0.5 text-center">
-                        <span className={cn("relative flex h-6 items-center justify-center overflow-hidden rounded text-[10px] font-semibold", CELL_STYLE[st], mp && "ring-1 ring-orange-400")} title={`${fmtDate(d)} · ${labelOf(ATTENDANCE_STATUSES, st)}${mp ? ` · ${MISSED_PUNCH_LABEL[mp]}` : ""}`}>
-                          {code(st)}
-                          {mp && <span aria-label={MISSED_PUNCH_LABEL[mp]} className="absolute top-0 right-0 size-0 border-t-[7px] border-l-[7px] border-t-orange-500 border-l-transparent" />}
-                        </span>
+                        {canClick ? (
+                          <button type="button" className={cn(cls, "cursor-pointer transition-shadow hover:ring-2 hover:ring-primary focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none")} title={title} aria-label={title} onClick={() => setEditing({ e, date: d, rec })}>
+                            {inner}
+                          </button>
+                        ) : (
+                          <span className={cls} title={title}>{inner}</span>
+                        )}
                       </td>
                     );
                   })}
@@ -501,6 +538,33 @@ function MonthlyRegister() {
           </table>
         </div>
       )}
+      <FormDialog
+        open={!!editing}
+        onOpenChange={(o) => !o && setEditing(null)}
+        title={editing?.rec ? "Edit attendance" : "Mark attendance"}
+        description={
+          editing && (
+            <>
+              {editing.e.full_name} ({editing.e.employee_code}) · {fmtDate(editing.date, "long")}
+              {editing.rec?.leave_request_id && <span className="mt-1 block text-amber-600">This day comes from an approved leave. Changing it here does not change the leave request or its balance.</span>}
+            </>
+          )
+        }
+        initial={
+          editing?.rec
+            ? { status: editing.rec.status, check_in: timeOf(editing.rec.check_in), check_out: timeOf(editing.rec.check_out), remarks: editing.rec.remarks ?? "" }
+            : { status: "", check_in: "", check_out: "", remarks: "" }
+        }
+        fields={[
+          { name: "status", label: "Status", type: "select", options: STATUS_OPTIONS, required: true, span: 2 },
+          { name: "check_in", label: "Check-in", type: "time" },
+          { name: "check_out", label: "Check-out", type: "time" },
+          { name: "remarks", label: "Remarks", type: "textarea", span: 2 },
+        ]}
+        onSubmit={(v) =>
+          save.mutateAsync({ employee_id: editing!.e.id, date: editing!.date, status: v.status as AttendanceStatus, check_in: v.check_in || null, check_out: v.check_out || null, remarks: v.remarks || null })
+        }
+      />
     </Section>
   );
 }
