@@ -33,6 +33,7 @@ const server = createServer({
   testReset: env.KLM_TEST_RESET === "1",
   sessionSecret: env.SESSION_SECRET || undefined,
   filesDir: env.FILES_DIR || undefined,
+  bootstrapLoginFile: join(here, "..", "bootstrap-login.json"),
 });
 
 const port = Number(env.PORT || 3000);

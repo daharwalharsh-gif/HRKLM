@@ -28,3 +28,6 @@ server-dist/
 
 # Local deploy archives
 .deploy/
+
+# One-time login bootstrap (holds a password hash): never commit
+bootstrap-login.json

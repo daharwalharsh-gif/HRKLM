@@ -6,7 +6,7 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import compression from "compression";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { Server } from "node:http";
 import { DataError, type Filter, type ListOptions } from "../src/data/datasource";
@@ -29,6 +29,12 @@ export interface ServerConfig {
   testReset?: boolean;
   sessionSecret?: string;
   filesDir?: string;
+  /**
+   * One-time login bootstrap: a JSON file { email, full_name, role_key, password_hash } (scrypt hash, never
+   * the password) that creates that login at start-up when no login has that email, then is deleted.
+   * Only someone who can put files on the server can use it.
+   */
+  bootstrapLoginFile?: string;
 }
 
 const MAX_ROWS = 5000;
@@ -146,6 +152,38 @@ export function createServer(cfg: ServerConfig) {
   async function whenReady() {
     await ready;
     if (initError) throw new HttpError(503, `Server not ready: ${initError}`);
+  }
+
+  async function bootstrapLogin(file: string) {
+    if (!existsSync(file)) return;
+    const b = JSON.parse(readFileSync(file, "utf8")) as { email?: string; full_name?: string; role_key?: string; password_hash?: string };
+    const email = String(b.email ?? "").trim().toLowerCase();
+    if (!email || !/^scrypt\$[0-9a-f]+\$[0-9a-f]+$/.test(String(b.password_hash ?? ""))) throw new Error("bootstrap login: email and a scrypt password_hash are required");
+    if (engine.db.__auth.some((c) => c.email.toLowerCase() === email)) {
+      console.log(`[klm-hrms] bootstrap login: ${email} already exists, nothing to do`);
+    } else {
+      // The engine needs an administrator's context to create a login; the audit entry is then marked as the
+      // server bootstrap, so the log never claims that administrator did it.
+      const admin = engine.db.users.find((u) => u.is_active && engine.db.roles.find((r) => r.id === u.role_id)?.key === "company_admin");
+      const role = admin && engine.db.roles.find((r) => r.company_id === admin.company_id && r.key === (b.role_key || "super_admin"));
+      if (!admin || !role) throw new Error("bootstrap login: no active Company Admin or role not found");
+      await write(() => {
+        const { user_id } = engine.createUser(admin.id, { email, password: randomBytes(24).toString("hex"), full_name: String(b.full_name || "Super Admin").slice(0, 200), role_id: role.id, employee_id: null });
+        engine.db.__auth.find((c) => c.user_id === user_id)!.password = String(b.password_hash);
+        const log = engine.db.audit_logs.find((l) => l.entity === "users" && l.entity_id === user_id && l.action === "create");
+        if (log) Object.assign(log, { user_id: null, actor_name: "System (server bootstrap)", summary: "Login created at server start-up from bootstrap-login.json" });
+      });
+      console.log(`[klm-hrms] bootstrap login: created ${email} (${role.name})`);
+    }
+    try {
+      unlinkSync(file);
+    } catch {
+      /* read-only deploy folder: the next deploy drops it */
+    }
+  }
+  if (cfg.bootstrapLoginFile) {
+    const file = cfg.bootstrapLoginFile;
+    void ready.then(() => (initError ? undefined : bootstrapLogin(file))).catch((e) => console.error("[klm-hrms] bootstrap login failed:", (e as Error).message));
   }
 
   /* ---------------- one operation at a time per process ---------------- */
