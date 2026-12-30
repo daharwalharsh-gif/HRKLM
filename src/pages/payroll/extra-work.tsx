@@ -162,15 +162,15 @@ export function ExtraWorkTab() {
       const o: Record<string, string | number> = { "Employee ID": r.e.employee_code, Name: r.e.full_name, Department: L.dept(r.e.department_id), Shift: `${r.shift.name} (${r.shift.start_time}–${r.shift.end_time})` };
       for (const d of days) o[d.slice(8)] = r.mins[d] ? hhmm(r.mins[d]) : "";
       Object.assign(o, { Days: r.days, "Extra (h:mm)": hhmm(r.total), "Extra minutes": r.total });
-      if (canSeeSalary) Object.assign(o, { "Rate per hour": r.gross ? Math.round(r.rate * 100) / 100 : "", Amount: r.gross ? r.amount : "" });
+      if (canSeeSalary) Object.assign(o, { Amount: r.gross ? r.amount : "" });
       const p = paidBy.get(r.e.id);
       o.Paid = p ? `Paid ${fmtDate(p.paid_on)}${canSeeSalary ? ` (${p.amount})` : ""}` : "";
       return o;
     });
 
   // Days, Total, ₹/hour and Amount stay pinned on the right while the days scroll.
-  const W = { days: 44, total: 56, rate: 76, amount: 92, paid: 52 } as const;
-  const pinned = (canSeeSalary ? ["days", "total", "rate", "amount", "paid"] : ["days", "total", "paid"]) as (keyof typeof W)[];
+  const W = { days: 44, total: 56, amount: 92, paid: 52 } as const;
+  const pinned = (canSeeSalary ? ["days", "total", "amount", "paid"] : ["days", "total", "paid"]) as (keyof typeof W)[];
   const pin = (k: keyof typeof W) => {
     const i = pinned.indexOf(k);
     const right = pinned.slice(i + 1).reduce((s, x) => s + W[x], 0);
@@ -261,7 +261,6 @@ export function ExtraWorkTab() {
                   <th {...pin("total")} className={cn(pin("total").className, "z-30 bg-secondary px-1 text-center font-semibold")} title="Total extra time (h:mm)">Total</th>
                   {canSeeSalary && (
                     <>
-                      <th {...pin("rate")} className={cn(pin("rate").className, "z-30 bg-secondary px-1 text-right font-semibold")} title="Monthly gross ÷ working days ÷ shift hours">₹ / hour</th>
                       <th {...pin("amount")} className={cn(pin("amount").className, "z-30 bg-secondary px-2 text-right font-semibold")} title="Pay for the extra minutes at the employee's own salary">Amount</th>
                     </>
                   )}
@@ -301,10 +300,7 @@ export function ExtraWorkTab() {
                     <td {...pin("total")} className={cn(pin("total").className, "z-10 bg-card text-center font-semibold text-blue-700 tabular dark:text-blue-300")}>{hhmm(r.total)}</td>
                     {canSeeSalary && (
                       <>
-                        <td {...pin("rate")} className={cn(pin("rate").className, "z-10 bg-card px-1 text-right text-muted-foreground tabular")} title={r.gross ? undefined : r.e.salary_type === "piece_rate" ? "Piece rate – no monthly salary" : "No salary structure"}>
-                          {r.gross ? fmtMoney(Math.round(r.rate * 100) / 100) : "—"}
-                        </td>
-                        <td {...pin("amount")} className={cn(pin("amount").className, "z-10 bg-card px-2 text-right text-sm font-semibold text-emerald-700 tabular dark:text-emerald-400")}>{money(r, r.amount)}</td>
+                        <td {...pin("amount")} className={cn(pin("amount").className, "z-10 bg-card px-2 text-right text-sm font-semibold text-emerald-700 tabular dark:text-emerald-400")} title={r.gross ? `${hhmm(r.total)} of extra working` : r.e.salary_type === "piece_rate" ? "Piece rate – no monthly salary" : "No salary structure"}>{money(r, r.amount)}</td>
                       </>
                     )}
                     {(() => {
@@ -339,7 +335,6 @@ export function ExtraWorkTab() {
                   <td {...pin("total")} className={cn(pin("total").className, "z-30 bg-muted text-center text-blue-700 tabular dark:text-blue-300")}>{hhmm(totalMin)}</td>
                   {canSeeSalary && (
                     <>
-                      <td {...pin("rate")} className={cn(pin("rate").className, "z-30 bg-muted")} />
                       <td {...pin("amount")} className={cn(pin("amount").className, "z-30 bg-muted px-2 text-right text-sm text-emerald-700 tabular dark:text-emerald-400")}>{fmtMoney(totalAmt)}</td>
                     </>
                   )}
