@@ -44,14 +44,11 @@ test("salary sheet payroll, live CTC and bonus", async ({ page }) => {
   await page.getByRole("button", { name: /New payroll run/ }).first().click();
   const now = new Date();
   await page.getByLabel(/Payroll month/).fill(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`);
-  await page.getByRole("button", { name: "Create run" }).click();
+  // All employees: the month is locked and processed in one go.
+  await expect(page.getByRole("radio", { name: /All employees/ })).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("button", { name: "Run payroll for all" }).click();
   await expect(page).toHaveURL(/\/payroll\/[^/]+$/);
-  await page.getByRole("button", { name: /Lock attendance/ }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Lock attendance" }).click();
-  await page.getByRole("button", { name: /Process payroll/ }).click();
-  const processed = page.getByRole("dialog");
-  await expect(processed.getByText("Payroll processed")).toBeVisible();
-  await processed.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByText(/^Payroll processed for \d+ employee\(s\)/)).toBeVisible();
   await expect(page.getByText(/Salary sheet ·/)).toBeVisible();
   await expect(page.getByRole("tab", { name: "Salary sheet" })).toHaveAttribute("data-state", "active");
   await settle(page);
@@ -128,23 +125,17 @@ test("payroll for one employee feeds the bonus sheet", async ({ page }) => {
   await page.goto("/payroll");
   await page.getByRole("button", { name: /New payroll run/ }).first().click();
   await page.getByLabel(/Payroll month/).fill(ym);
-  await page.getByRole("button", { name: "Create run" }).click();
-  await expect(page).toHaveURL(/\/payroll\/[^/]+$/);
-  await settle(page);
-
-  // One employee, without locking the month.
-  await page.getByRole("button", { name: /Process one employee/ }).click();
-  const dlg = page.getByRole("dialog");
-  await dlg.getByRole("combobox").click();
+  // Single employee: choosing it opens the employee list; the month is not locked.
+  await page.getByRole("radio", { name: /Single employee/ }).click();
   await page.getByPlaceholder("Search name or ID…").fill(who);
   await page.getByRole("option", { name: new RegExp(who) }).first().click();
   await page.screenshot({ path: `${SHOTS}/payroll_one_employee.png` });
-  await dlg.getByRole("button", { name: /^Process payroll$/ }).click();
+  await page.getByRole("button", { name: "Run for this employee" }).click();
+  await expect(page).toHaveURL(/\/payroll\/[^/]+$/);
   const toast = page.getByText(new RegExp(`Payroll processed for ${who} \\(.+\\) · [\\d.]+ paid day`));
   await expect(toast).toBeVisible();
   const days = Number(((await toast.textContent()) ?? "").match(/· ([\d.]+) paid day/)![1]);
-  await expect(page.getByText(/^Payslip for /)).toBeVisible();
-  await page.keyboard.press("Escape");
+  await settle(page);
 
   // The run stays a draft with that one payslip: approving the month still needs the full process.
   await expect(page.getByText("Attendance not locked")).toBeVisible();

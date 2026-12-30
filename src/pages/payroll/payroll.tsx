@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ArrowRight, Calculator, CalendarPlus, FileSpreadsheet, IndianRupee, Loader2, MoreHorizontal, Pencil, Trash2, Wallet } from "lucide-react";
+import { ArrowRight, Calculator, CalendarPlus, FileSpreadsheet, IndianRupee, Loader2, MoreHorizontal, Pencil, Trash2, UserRound, Users, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -14,7 +14,7 @@ import { useConfirm } from "@/components/common/confirm";
 import { DataTable, type Column } from "@/components/common/data-table";
 import { EmployeeAvatar, EmployeeCell } from "@/components/common/employee";
 import { ExportMenu } from "@/components/common/export-menu";
-import { Field, SearchInput, SelectField } from "@/components/common/form";
+import { EmployeePicker, Field, SearchInput, SelectField } from "@/components/common/form";
 import { ANY_PERIOD, PeriodFilter, inPeriod, overlapsPeriod, type Period, type PeriodPreset } from "@/components/common/period-filter";
 import { EmptyState, ErrorState, LoadingState, PageHeader, Section } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
@@ -31,7 +31,7 @@ import { isExempt, structurePreview } from "@/lib/salary-sheet";
 import { exportTablePdf, rs } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
 import { reviseSalary, type SalaryInput } from "@/services/employees";
-import { createRun, deleteRun } from "@/services/payroll";
+import { createRun, deleteRun, lockAttendance, processEmployee, processRun } from "@/services/payroll";
 import { PayrollPipeline } from "./payroll-run";
 
 /* ------------------------------------------------------------------ */
@@ -616,14 +616,34 @@ export function PayrollPage() {
   const shownRuns = useMemo(() => runs.filter((r) => (!histStatus || r.status === histStatus) && overlapsPeriod(r.month, monthEnd(r.month), histMonths)), [runs, histStatus, histMonths]);
   const [open, setOpen] = useState(false);
   const [month, setMonth] = useState(todayISO().slice(0, 7));
+  const [scope, setScope] = useState<"all" | "one">("all");
+  const [emp, setEmp] = useState<string | null>(null);
+  const actor = useActor();
+  const monthRun = runs.find((r) => r.month.slice(0, 7) === month) ?? null;
+  const monthClosed = !!monthRun && (monthRun.status === "approved" || monthRun.status === "paid");
 
-  const create = useAction((m: string) => createRun(`${m}-01`), {
-    success: (r) => `Payroll run created for ${fmtMonth(r.month, true)}`,
-    onSuccess: (r) => {
-      setOpen(false);
-      nav(`/payroll/${r.id}`);
+  /** Create the month's run (or use the one there is), then process everyone or one employee. */
+  const create = useAction(
+    async (x: { month: string; scope: "all" | "one"; emp: string | null }) => {
+      let run = runs.find((r) => r.month.slice(0, 7) === x.month) ?? (await createRun(`${x.month}-01`));
+      if (x.scope === "one") {
+        const r = await processEmployee(actor, run, x.emp!);
+        return { run: r.run, text: `Payroll processed for ${r.employee.full_name} (${r.employee.employee_code}) · ${fmtNumber(r.slip.payable_days)} paid day(s)` };
+      }
+      if (!run.attendance_locked) run = await lockAttendance(run);
+      const r = await processRun(actor, run);
+      const skipped = r.skipped.length ? ` · ${r.skipped.length} skipped (no salary structure)` : "";
+      return { run: r.run, text: `Payroll processed for ${r.processed} employee(s) · ${fmtMonth(r.run.month, true)}${skipped}` };
     },
-  });
+    {
+      success: (r) => r.text,
+      onSuccess: (r) => {
+        setOpen(false);
+        setEmp(null);
+        nav(`/payroll/${r.run.id}`);
+      },
+    },
+  );
   const del = useAction((r: Payroll) => deleteRun(r), { success: "Payroll run deleted" });
 
   const onDelete = async (r: Payroll) => {
@@ -807,23 +827,61 @@ export function PayrollPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (month) create.mutate(month);
+              if (month && (scope === "all" || emp)) create.mutate({ month, scope, emp });
             }}
           >
             <DialogHeader className="mb-4">
               <DialogTitle>New payroll run</DialogTitle>
-              <DialogDescription>Choose the salary month. On the next screen you lock attendance and process payroll for everyone, or process one employee.</DialogDescription>
+              <DialogDescription>Choose the salary month, then run payroll for all employees or for one employee.</DialogDescription>
             </DialogHeader>
-            <Field label="Payroll month" required htmlFor="run-month">
-              <Input id="run-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} required />
-            </Field>
-            {runs.some((r) => r.month.slice(0, 7) === month) && <p className="mt-2 text-xs text-destructive">A run for this month already exists.</p>}
+            <div className="space-y-4">
+              <Field label="Payroll month" required htmlFor="run-month">
+                <Input id="run-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} required />
+              </Field>
+              {monthClosed ? (
+                <p className="-mt-2 text-xs text-destructive">{fmtMonth(`${month}-01`, true)} payroll is already {monthRun!.status}.</p>
+              ) : monthRun ? (
+                <p className="-mt-2 text-xs text-muted-foreground">{fmtMonth(`${month}-01`, true)} already has a payroll run: it is used.</p>
+              ) : null}
+              <div role="radiogroup" aria-label="Run payroll for" className="grid grid-cols-2 gap-3">
+                {([
+                  ["all", Users, "All employees", "Locks the month's attendance and processes everyone"],
+                  ["one", UserRound, "Single employee", "Pick one employee; attendance stays open"],
+                ] as const).map(([v, I, label, hint]) => (
+                  <button
+                    key={v}
+                    type="button"
+                    role="radio"
+                    aria-checked={scope === v}
+                    onClick={() => setScope(v)}
+                    className={cn(
+                      "flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition",
+                      scope === v ? "border-brand-blue bg-blue-50 ring-1 ring-brand-blue dark:bg-blue-500/10" : "bg-card hover:bg-muted",
+                    )}
+                  >
+                    <span className="flex items-center gap-2 text-sm font-medium"><I className="size-4 text-brand-blue" /> {label}</span>
+                    <span className="text-xs text-muted-foreground">{hint}</span>
+                  </button>
+                ))}
+              </div>
+              {scope === "one" && (
+                <Field label="Employee" required>
+                  <EmployeePicker
+                    autoOpen
+                    value={emp}
+                    onChange={setEmp}
+                    placeholder="Choose an employee"
+                    filter={(e) => e.status !== "inactive" && (e.date_of_joining ?? "") <= monthEnd(`${month || todayISO().slice(0, 7)}-01`)}
+                  />
+                </Field>
+              )}
+            </div>
             <DialogFooter className="mt-6">
               <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={create.isPending}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={create.isPending || !month || runs.some((r) => r.month.slice(0, 7) === month)}>
-                {create.isPending && <Loader2 className="animate-spin" />} Create run
+              <Button type="submit" disabled={create.isPending || !month || monthClosed || (scope === "one" && !emp)}>
+                {create.isPending ? <Loader2 className="animate-spin" /> : <Calculator />} {create.isPending ? "Running payroll…" : scope === "one" ? "Run for this employee" : "Run payroll for all"}
               </Button>
             </DialogFooter>
           </form>

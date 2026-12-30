@@ -120,6 +120,7 @@ export function EmployeePicker({
   allowClear = true,
   className,
   id,
+  autoOpen,
 }: {
   value: string | null | undefined;
   onChange: (id: string | null) => void;
@@ -129,9 +130,11 @@ export function EmployeePicker({
   allowClear?: boolean;
   className?: string;
   id?: string;
+  /** Open the list as soon as the picker appears. */
+  autoOpen?: boolean;
 }) {
   const L = useLookups();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!autoOpen);
   const list = useMemo(() => L.directory.filter((e) => (filter ? filter(e) : true)), [L.directory, filter]);
   const selected = L.emp(value);
   return (
