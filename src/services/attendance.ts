@@ -110,6 +110,52 @@ export async function markAttendance(company: Company, rows: MarkRow[], source: 
   return payload.length;
 }
 
+const RULE_REMARK = /^Half day \(punch-(in|out) \d\d:\d\d\)$/;
+
+/**
+ * Recalculate saved attendance of the employees on a shift after its times change: late minutes,
+ * worked hours, overtime and the half-day punch rule (a day the rule made a half day goes back to
+ * present when it no longer applies). Statuses typed or imported otherwise stay. Locked records
+ * (payroll) are left alone.
+ */
+export async function recalcShiftAttendance(company: Company, shiftId: string): Promise<{ updated: number; locked: number }> {
+  const shift = await db.get("shifts", shiftId);
+  if (!shift) throw new DataError("Shift not found.");
+  const { rows: emps } = await db.list("employees", { filters: [f.eq("shift_id", shiftId)] });
+  let updated = 0;
+  let locked = 0;
+  for (let i = 0; i < emps.length; i += 25) {
+    const ids = emps.slice(i, i + 25).map((e) => e.id);
+    const { rows } = await db.list("attendance", { filters: [f.in("employee_id", ids)] });
+    const patch: Partial<Attendance>[] = [];
+    for (const a of rows) {
+      if (!a.check_in) continue;
+      if (a.is_locked) {
+        locked++;
+        continue;
+      }
+      const w = computeWork(a.check_in, a.check_out, shift, company.settings);
+      let status = a.status;
+      let remarks = a.remarks ?? null;
+      const ruleMade = status === "half_day" && RULE_REMARK.test(remarks ?? "");
+      const hd = (status === "present" || ruleMade) && !/\(OD\)/.test(remarks ?? "") ? halfDayByPunch(shift, a.check_in, a.check_out) : null;
+      if (hd) {
+        status = "half_day";
+        remarks = !remarks || ruleMade ? halfDayRemark(hd, (hd === "in" ? a.check_in : a.check_out)!) : remarks;
+      } else if (ruleMade) {
+        status = "present";
+        remarks = null;
+      }
+      const next = { work_minutes: a.check_out ? w.work_minutes : a.work_minutes, late_minutes: w.late_minutes, overtime_minutes: a.check_out ? w.overtime_minutes : a.overtime_minutes, status, remarks };
+      if (next.work_minutes !== a.work_minutes || next.late_minutes !== (a.late_minutes ?? 0) || next.overtime_minutes !== a.overtime_minutes || next.status !== a.status || next.remarks !== (a.remarks ?? null))
+        patch.push({ employee_id: a.employee_id, date: a.date, ...next });
+    }
+    for (let j = 0; j < patch.length; j += 200) await db.upsert("attendance", patch.slice(j, j + 200), "employee_id,date");
+    updated += patch.length;
+  }
+  return { updated, locked };
+}
+
 export async function deleteAttendance(id: string) {
   await db.remove("attendance", id);
 }

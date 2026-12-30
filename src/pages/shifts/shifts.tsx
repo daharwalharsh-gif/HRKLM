@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Clock4, Coffee, Loader2, Pencil, Plus, Timer, Trash2, UserCog, Users } from "lucide-react";
+import { Clock4, Coffee, Loader2, Pencil, Plus, RefreshCw, Timer, Trash2, UserCog, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -20,8 +20,10 @@ import { useLookups } from "@/hooks/use-lookups";
 import { halfDayWindowsLabel } from "@/lib/attendance";
 import { ACTIVE_STATUSES, WEEKDAYS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
+import { recalcShiftAttendance } from "@/services/attendance";
 
 const hhmm = (t: string | null | undefined) => (t ? t.slice(0, 5) : "");
+const hhmmOrValue = (v: unknown) => (typeof v === "string" && /^\d\d:\d\d/.test(v) ? v.slice(0, 5) : v ?? null);
 
 function durationLabel(s: Pick<Shift, "start_time" | "end_time">) {
   const [ah, am] = hhmm(s.start_time).split(":").map(Number);
@@ -72,6 +74,7 @@ export function ShiftsPage() {
   const unassigned = L.directory.filter((e) => !e.shift_id && (ACTIVE_STATUSES as readonly string[]).includes(e.status)).length;
 
   const del = useAction((id: string) => db.remove("shifts", id), { success: "Shift deleted" });
+  const recalc = useAction((id: string) => recalcShiftAttendance(company!, id), { success: (r) => recalcMessage(r) });
   const companyOffs = (company?.settings.weekly_offs ?? [0]).map((d) => WEEKDAYS[d].slice(0, 3)).join(", ");
 
   return (
@@ -155,6 +158,21 @@ export function ShiftsPage() {
                     <Users className="size-4" /> {counts.get(s.id) ?? 0} employee(s)
                   </button>
                   <div className="flex gap-1">
+                    {can("attendance", "edit") && (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={recalc.isPending}
+                        aria-label={`Recalculate attendance for ${s.name}`}
+                        title="Recalculate late marks, hours and half days of this shift's attendance"
+                        onClick={async () => {
+                          if (await confirm({ title: `Recalculate attendance for "${s.name}"?`, description: `Late marks, worked hours and half days of ${counts.get(s.id) ?? 0} employee(s) are worked out again from their punches and this shift's times. Months locked for payroll are left as they are.`, confirmText: "Recalculate" }))
+                            await recalc.mutateAsync(s.id);
+                        }}
+                      >
+                        {recalc.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+                      </Button>
+                    )}
                     {can("shifts", "edit") && (
                       <Button variant="ghost" size="icon-sm" onClick={() => setEditing(s)} aria-label={`Edit ${s.name}`}><Pencil /></Button>
                     )}
@@ -187,7 +205,14 @@ export function ShiftsPage() {
   );
 }
 
+const recalcMessage = (r: { updated: number; locked: number }) =>
+  `Attendance recalculated: ${r.updated} record(s) updated${r.locked ? `, ${r.locked} locked for payroll left as they are` : ""}`;
+
+/** Fields that change late marks, hours or half days of saved attendance. */
+const TIMING: (keyof Shift)[] = ["start_time", "end_time", "break_minutes", "grace_minutes", "full_day_hours", "half_day_hours", "half_day_in_from", "half_day_in_to", "half_day_out_from", "half_day_out_to"];
+
 function ShiftDialog({ shift, onClose }: { shift: Shift | "new" | null; onClose: () => void }) {
+  const { company, can } = useAuth();
   const [v, setV] = useState<ShiftForm>(EMPTY);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
@@ -215,9 +240,17 @@ function ShiftDialog({ shift, onClose }: { shift: Shift | "new" | null; onClose:
         is_night_shift: form.is_night_shift, weekly_offs: form.weekly_offs.length ? [...form.weekly_offs].sort() : null,
         color: form.color, is_active: form.is_active,
       };
-      return shift && shift !== "new" ? db.update("shifts", shift.id, row) : (await db.insert("shifts", [row]))[0];
+      if (!shift || shift === "new") return { row: (await db.insert("shifts", [row]))[0], recalc: null };
+      const saved = await db.update("shifts", shift.id, row);
+      // Saved attendance keeps the late marks and hours of the old times: work them out again.
+      const changed = TIMING.some((k) => String(hhmmOrValue(shift[k])) !== String(hhmmOrValue(saved[k])));
+      const recalc = changed && company && can("attendance", "edit") ? await recalcShiftAttendance(company, shift.id) : null;
+      return { row: saved, recalc };
     },
-    { success: shift === "new" ? "Shift created" : "Shift updated", onSuccess: onClose },
+    {
+      success: (r) => (shift === "new" ? "Shift created" : r.recalc ? `Shift updated · ${recalcMessage(r.recalc)}` : "Shift updated"),
+      onSuccess: onClose,
+    },
   );
 
   const set = <K extends keyof ShiftForm>(k: K, val: ShiftForm[K]) => setV((s) => ({ ...s, [k]: val }));
