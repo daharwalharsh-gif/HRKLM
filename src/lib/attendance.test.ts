@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Shift } from "@/data/types";
 import { DEFAULT_COMPANY_SETTINGS } from "./constants";
-import { attendanceRate, computeWork, countLeaveDays, emptyTally, missedPunch, reportCell, summarizeMonth, tallyDay, weekStart, weeklyOffsFor } from "./attendance";
+import { attendanceRate, computeWork, countLeaveDays, emptyTally, halfDayByPunch, halfDayRemark, halfDayWindowsLabel, missedPunch, reportCell, summarizeMonth, tallyDay, weekStart, weeklyOffsFor } from "./attendance";
 
 const settings = DEFAULT_COMPANY_SETTINGS;
 const shift = {
@@ -31,6 +31,36 @@ describe("computeWork", () => {
 
   it("treats an open check-in as present for the day", () => {
     expect(computeWork(at("2026-03-02", "09:30"), null, shift, settings).status).toBe("present");
+  });
+});
+
+describe("half day by punch time", () => {
+  const hd = { ...shift, half_day_in_from: "10:30", half_day_in_to: "13:00", half_day_out_from: "13:00", half_day_out_to: "16:00" } as Shift;
+
+  it("makes a day with a punch-in inside the window a half day, even with full hours", () => {
+    expect(halfDayByPunch(hd, at("2026-03-02", "11:00"), at("2026-03-02", "20:30"))).toBe("in");
+    expect(computeWork(at("2026-03-02", "11:00"), at("2026-03-02", "20:30"), hd, settings).status).toBe("half_day");
+    expect(computeWork(at("2026-03-02", "11:00"), null, hd, settings).status).toBe("half_day");
+  });
+
+  it("makes a day with a punch-out inside the window a half day", () => {
+    expect(halfDayByPunch(hd, at("2026-03-02", "09:30"), at("2026-03-02", "14:15"))).toBe("out");
+    expect(halfDayRemark("out", at("2026-03-02", "14:15"))).toBe("Half day (punch-out 14:15)");
+  });
+
+  it("leaves punches outside the windows, and shifts without windows, to the hours rule", () => {
+    expect(halfDayByPunch(hd, at("2026-03-02", "09:35"), at("2026-03-02", "18:30"))).toBeNull();
+    expect(computeWork(at("2026-03-02", "09:35"), at("2026-03-02", "18:30"), hd, settings).status).toBe("present");
+    expect(halfDayByPunch(shift, at("2026-03-02", "11:00"), at("2026-03-02", "14:00"))).toBeNull();
+    expect(halfDayByPunch({ ...shift, half_day_in_from: "10:30", half_day_in_to: null } as Shift, at("2026-03-02", "11:00"), null)).toBeNull();
+  });
+
+  it("wraps a window past midnight (night shift)", () => {
+    const night = { ...shift, half_day_out_from: "23:30", half_day_out_to: "01:30" } as Shift;
+    expect(halfDayByPunch(night, null, at("2026-03-03", "00:45"))).toBe("out");
+    expect(halfDayByPunch(night, null, at("2026-03-03", "02:00"))).toBeNull();
+    expect(halfDayWindowsLabel(hd)).toBe("in 10:30–13:00 · out 13:00–16:00");
+    expect(halfDayWindowsLabel(shift)).toBeNull();
   });
 });
 

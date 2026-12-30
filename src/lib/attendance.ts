@@ -20,6 +20,41 @@ const minutesOfDay = (ts: string) => {
   return d.getHours() * 60 + d.getMinutes();
 };
 
+/** t (minutes of day) inside [from, to]; a window past midnight (from > to) wraps. */
+const inWindow = (t: number, from?: string | null, to?: string | null) => {
+  if (!from || !to) return false;
+  const a = toMin(from);
+  const b = toMin(to);
+  return a <= b ? t >= a && t <= b : t >= a || t <= b;
+};
+
+export type HalfDayPunch = "in" | "out";
+type HalfDayWindows = Pick<Shift, "half_day_in_from" | "half_day_in_to" | "half_day_out_from" | "half_day_out_to">;
+
+/** The shift's half-day punch windows: a punch-in or a punch-out inside its window makes the day a half day. */
+export function halfDayByPunch(shift: HalfDayWindows | null | undefined, checkIn: string | null, checkOut: string | null): HalfDayPunch | null {
+  if (!shift) return null;
+  if (checkIn && inWindow(minutesOfDay(checkIn), shift.half_day_in_from, shift.half_day_in_to)) return "in";
+  if (checkOut && inWindow(minutesOfDay(checkOut), shift.half_day_out_from, shift.half_day_out_to)) return "out";
+  return null;
+}
+
+const hm = (ts: string) => {
+  const m = minutesOfDay(ts);
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+};
+
+/** Remark stored on a day the punch-time rule turned into a half day. */
+export const halfDayRemark = (kind: HalfDayPunch, ts: string) => `Half day (punch-${kind} ${hm(ts)})`;
+
+/** "in 10:30–13:00 · out 13:00–16:00" for a shift with half-day windows, else null. */
+export function halfDayWindowsLabel(shift: HalfDayWindows) {
+  const parts: string[] = [];
+  if (shift.half_day_in_from && shift.half_day_in_to) parts.push(`in ${shift.half_day_in_from.slice(0, 5)}–${shift.half_day_in_to.slice(0, 5)}`);
+  if (shift.half_day_out_from && shift.half_day_out_to) parts.push(`out ${shift.half_day_out_from.slice(0, 5)}–${shift.half_day_out_to.slice(0, 5)}`);
+  return parts.length ? parts.join(" · ") : null;
+}
+
 export function weeklyOffsFor(shift: Shift | null | undefined, settings: CompanySettings): number[] {
   return shift?.weekly_offs?.length ? shift.weekly_offs : settings.weekly_offs;
 }
@@ -29,6 +64,7 @@ export function weeklyOffsFor(shift: Shift | null | undefined, settings: Company
  * - late minutes are measured against shift start + grace
  * - status: present when hours >= full day, half_day when >= half day, else absent
  *   (only when `autoHalfDay`; otherwise any completed check-out is present)
+ * - a punch inside one of the shift's half-day windows makes a present day a half day
  */
 export function computeWork(
   checkIn: string,
@@ -47,7 +83,7 @@ export function computeWork(
     const diff = minutesOfDay(checkIn) - toMin(shift.start_time);
     if (diff > grace) late = diff;
   }
-  if (!checkOut) return { work_minutes: 0, late_minutes: late, overtime_minutes: 0, status: "present" };
+  if (!checkOut) return { work_minutes: 0, late_minutes: late, overtime_minutes: 0, status: halfDayByPunch(shift, checkIn, null) ? "half_day" : "present" };
 
   const gross = Math.max(0, Math.round((new Date(checkOut).getTime() - new Date(checkIn).getTime()) / 60000));
   const work = Math.max(0, gross - (gross > 5 * 60 ? breakMin : 0));
@@ -58,6 +94,7 @@ export function computeWork(
     else if (work >= halfH * 60) status = "half_day";
     else status = "absent";
   }
+  if (status === "present" && halfDayByPunch(shift, checkIn, checkOut)) status = "half_day";
   return { work_minutes: work, late_minutes: late, overtime_minutes: overtime, status };
 }
 

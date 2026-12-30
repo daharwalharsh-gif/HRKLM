@@ -17,6 +17,7 @@ import type { Shift } from "@/data/types";
 import { useAuth } from "@/hooks/use-auth";
 import { useAction, useRows } from "@/hooks/use-data";
 import { useLookups } from "@/hooks/use-lookups";
+import { halfDayWindowsLabel } from "@/lib/attendance";
 import { ACTIVE_STATUSES, WEEKDAYS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
@@ -39,6 +40,10 @@ interface ShiftForm {
   grace_minutes: string;
   full_day_hours: string;
   half_day_hours: string;
+  hd_in_from: string;
+  hd_in_to: string;
+  hd_out_from: string;
+  hd_out_to: string;
   is_night_shift: boolean;
   weekly_offs: number[];
   color: string;
@@ -47,6 +52,7 @@ interface ShiftForm {
 
 const EMPTY: ShiftForm = {
   name: "", code: "", start_time: "09:30", end_time: "18:30", break_minutes: "60", grace_minutes: "15", full_day_hours: "8", half_day_hours: "4",
+  hd_in_from: "", hd_in_to: "", hd_out_from: "", hd_out_to: "",
   is_night_shift: false, weekly_offs: [], color: "#2563eb", is_active: true,
 };
 
@@ -132,6 +138,12 @@ export function ShiftsPage() {
                   <div className="rounded-lg bg-muted/60 p-2"><p className="flex items-center gap-1 text-muted-foreground"><Timer className="size-3" /> Grace</p><p className="font-semibold">{s.grace_minutes} min</p></div>
                   <div className="rounded-lg bg-muted/60 p-2"><p className="flex items-center gap-1 text-muted-foreground"><Clock4 className="size-3" /> Full / Half</p><p className="font-semibold">{s.full_day_hours}h / {s.half_day_hours}h</p></div>
                 </div>
+                {halfDayWindowsLabel(s) && (
+                  <p className="mt-3 text-xs">
+                    <span className="text-muted-foreground">Half day if punch </span>
+                    <span className="font-medium">{halfDayWindowsLabel(s)}</span>
+                  </p>
+                )}
                 <div className="mt-3 flex flex-wrap items-center gap-1">
                   <span className="mr-1 text-xs text-muted-foreground">Weekly off:</span>
                   {(s.weekly_offs?.length ? s.weekly_offs.map((d) => WEEKDAYS[d].slice(0, 3)).join(", ") : `${companyOffs} (company)`).split(", ").map((d) => (
@@ -187,6 +199,7 @@ function ShiftDialog({ shift, onClose }: { shift: Shift | "new" | null; onClose:
         : {
             name: shift.name, code: shift.code ?? "", start_time: hhmm(shift.start_time), end_time: hhmm(shift.end_time), break_minutes: String(shift.break_minutes),
             grace_minutes: String(shift.grace_minutes), full_day_hours: String(shift.full_day_hours), half_day_hours: String(shift.half_day_hours),
+            hd_in_from: hhmm(shift.half_day_in_from), hd_in_to: hhmm(shift.half_day_in_to), hd_out_from: hhmm(shift.half_day_out_from), hd_out_to: hhmm(shift.half_day_out_to),
             is_night_shift: shift.is_night_shift, weekly_offs: shift.weekly_offs ?? [], color: shift.color ?? "#2563eb", is_active: shift.is_active,
           },
     );
@@ -197,7 +210,9 @@ function ShiftDialog({ shift, onClose }: { shift: Shift | "new" | null; onClose:
       const row: Partial<Shift> = {
         name: form.name.trim(), code: form.code.trim() || null, start_time: form.start_time, end_time: form.end_time,
         break_minutes: Number(form.break_minutes) || 0, grace_minutes: Number(form.grace_minutes) || 0, full_day_hours: Number(form.full_day_hours) || 8,
-        half_day_hours: Number(form.half_day_hours) || 4, is_night_shift: form.is_night_shift, weekly_offs: form.weekly_offs.length ? [...form.weekly_offs].sort() : null,
+        half_day_hours: Number(form.half_day_hours) || 4,
+        half_day_in_from: form.hd_in_from || null, half_day_in_to: form.hd_in_to || null, half_day_out_from: form.hd_out_from || null, half_day_out_to: form.hd_out_to || null,
+        is_night_shift: form.is_night_shift, weekly_offs: form.weekly_offs.length ? [...form.weekly_offs].sort() : null,
         color: form.color, is_active: form.is_active,
       };
       return shift && shift !== "new" ? db.update("shifts", shift.id, row) : (await db.insert("shifts", [row]))[0];
@@ -211,6 +226,8 @@ function ShiftDialog({ shift, onClose }: { shift: Shift | "new" | null; onClose:
     if (!v.name.trim()) return setErr("Shift name is required");
     if (!v.start_time || !v.end_time) return setErr("Start and end time are required");
     if (Number(v.half_day_hours) > Number(v.full_day_hours)) return setErr("Half-day hours cannot exceed full-day hours");
+    if (!v.hd_in_from !== !v.hd_in_to) return setErr("Give both times of the punch-in half-day window, or neither");
+    if (!v.hd_out_from !== !v.hd_out_to) return setErr("Give both times of the punch-out half-day window, or neither");
     setErr(null);
     await save.mutateAsync(v).catch(() => undefined);
   };
@@ -221,7 +238,7 @@ function ShiftDialog({ shift, onClose }: { shift: Shift | "new" | null; onClose:
         <form onSubmit={submit} noValidate>
           <DialogHeader className="mb-4">
             <DialogTitle>{shift === "new" ? "New shift" : "Edit shift"}</DialogTitle>
-            <DialogDescription>Late marks use start time + grace. Hours below full-day become half day; below half-day become absent.</DialogDescription>
+            <DialogDescription>Late marks use start time + grace. Hours below full-day become half day; below half-day become absent. A punch inside a half-day window below also makes a half day.</DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Shift name" required><Input value={v.name} onChange={(e) => set("name", e.target.value)} placeholder="General Shift" /></Field>
@@ -232,6 +249,20 @@ function ShiftDialog({ shift, onClose }: { shift: Shift | "new" | null; onClose:
             <Field label="Grace period (minutes)"><Input type="number" min={0} value={v.grace_minutes} onChange={(e) => set("grace_minutes", e.target.value)} /></Field>
             <Field label="Full-day hours"><Input type="number" min={1} step="0.5" value={v.full_day_hours} onChange={(e) => set("full_day_hours", e.target.value)} /></Field>
             <Field label="Half-day hours"><Input type="number" min={0.5} step="0.5" value={v.half_day_hours} onChange={(e) => set("half_day_hours", e.target.value)} /></Field>
+            <div className="space-y-2 rounded-lg border p-3 sm:col-span-2">
+              <p className="text-sm font-medium">Half day by punch time</p>
+              <p className="-mt-1 text-xs text-muted-foreground">A punch-in or a punch-out between these times counts the day as a half day. Leave empty to use hours only.</p>
+              <div className="grid grid-cols-[auto_1fr_auto_1fr] items-center gap-2 text-sm">
+                <span>Punch-in from</span>
+                <Input type="time" aria-label="Half day punch-in from" value={v.hd_in_from} onChange={(e) => set("hd_in_from", e.target.value)} />
+                <span>to</span>
+                <Input type="time" aria-label="Half day punch-in to" value={v.hd_in_to} onChange={(e) => set("hd_in_to", e.target.value)} />
+                <span>Punch-out from</span>
+                <Input type="time" aria-label="Half day punch-out from" value={v.hd_out_from} onChange={(e) => set("hd_out_from", e.target.value)} />
+                <span>to</span>
+                <Input type="time" aria-label="Half day punch-out to" value={v.hd_out_to} onChange={(e) => set("hd_out_to", e.target.value)} />
+              </div>
+            </div>
             <Field label="Weekly offs" hint="Leave empty to use the company default." className="sm:col-span-2">
               <div className="flex flex-wrap gap-1.5">
                 {WEEKDAYS.map((d, i) => {

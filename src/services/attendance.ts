@@ -5,7 +5,7 @@
  */
 import { db, f, DataError } from "@/data";
 import type { Attendance, AttendanceStatus, Company, Employee, Shift } from "@/data/types";
-import { computeWork } from "@/lib/attendance";
+import { computeWork, halfDayByPunch, halfDayRemark } from "@/lib/attendance";
 import { todayISO } from "@/lib/format";
 import { workflowSettings } from "./common";
 
@@ -85,7 +85,14 @@ export async function markAttendance(company: Company, rows: MarkRow[], source: 
     let co = r.check_out ? at(r.date, r.check_out) : null;
     if (ci && co && co < ci) co = new Date(new Date(co).getTime() + 86400000).toISOString(); // night shift
     const work = ci ? computeWork(ci, co, sh, company.settings) : null;
-    const status: AttendanceStatus = r.status;
+    let status: AttendanceStatus = r.status;
+    let remarks = r.remarks ?? null;
+    // The shift's half-day punch windows turn a present day into a half day (not an on-duty day).
+    const hd = status === "present" && !/\(OD\)/.test(remarks ?? "") ? halfDayByPunch(sh, ci, co) : null;
+    if (hd) {
+      status = "half_day";
+      remarks = remarks || halfDayRemark(hd, (hd === "in" ? ci : co)!);
+    }
     return {
       employee_id: r.employee_id,
       date: r.date,
@@ -96,7 +103,7 @@ export async function markAttendance(company: Company, rows: MarkRow[], source: 
       overtime_minutes: work?.overtime_minutes ?? 0,
       status,
       source,
-      remarks: r.remarks ?? null,
+      remarks,
     };
   });
   for (let i = 0; i < payload.length; i += 200) await db.upsert("attendance", payload.slice(i, i + 200), "employee_id,date");

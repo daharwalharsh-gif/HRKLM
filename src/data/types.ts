@@ -169,6 +169,12 @@ export interface Shift extends CompanyRow {
   full_day_hours: number;
   is_night_shift: boolean;
   weekly_offs: number[] | null; // overrides company weekly offs when set
+  /** Half day when the punch-in falls between these times (HH:mm); null = not used. */
+  half_day_in_from?: string | null;
+  half_day_in_to?: string | null;
+  /** Half day when the punch-out falls between these times (HH:mm); null = not used. */
+  half_day_out_from?: string | null;
+  half_day_out_to?: string | null;
   color: string | null;
   is_active: boolean;
 }
