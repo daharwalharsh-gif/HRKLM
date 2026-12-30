@@ -421,6 +421,17 @@ export interface SalaryAdvance extends EmployeeRow {
   remarks: string | null;
 }
 
+/** Extra working (time after the shift ends) marked as paid: one row per employee and month. */
+export interface ExtraWorkPayment extends EmployeeRow {
+  /** First day of the month the extra working belongs to. */
+  month: ISODate;
+  /** Extra minutes and amount when it was marked paid. */
+  minutes: number;
+  amount: number;
+  paid_on: ISODate;
+  remarks: string | null;
+}
+
 /** Bonus register: one row per employee and financial year (April–March). */
 export interface BonusRegister extends EmployeeRow {
   /** 2026 = April 2026 – March 2027. */
@@ -835,6 +846,7 @@ export interface Tables {
   leave_register: LeaveRegister;
   bonus_register: BonusRegister;
   salary_advances: SalaryAdvance;
+  extra_work_payments: ExtraWorkPayment;
   holidays: Holiday;
   salary_components: SalaryComponent;
   payroll: Payroll;

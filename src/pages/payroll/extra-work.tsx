@@ -5,14 +5,16 @@
  */
 import { useMemo, useState } from "react";
 import { Clock, IndianRupee, UserMinus, Users } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { useConfirm } from "@/components/common/confirm";
 import { ExportMenu } from "@/components/common/export-menu";
 import { Field, SearchInput, SelectField } from "@/components/common/form";
 import { ErrorState, LoadingState, Section, StatCard } from "@/components/common/page";
 import { f } from "@/data";
 import type { Attendance, Employee, Shift } from "@/data/types";
 import { useAuth } from "@/hooks/use-auth";
-import { useRows } from "@/hooks/use-data";
+import { useAction, useRows } from "@/hooks/use-data";
 import { useLookups } from "@/hooks/use-lookups";
 import { weeklyOffsFor } from "@/lib/attendance";
 import { sheetRules } from "@/lib/constants";
@@ -22,6 +24,7 @@ import { eachDay, fmtDate, fmtMoney, fmtMonth, monthEnd, todayISO, weekday } fro
 import { exportTablePdf } from "@/lib/pdf";
 import { divisorFor } from "@/lib/salary-sheet";
 import { cn } from "@/lib/utils";
+import { markExtraPaid, unmarkExtraPaid, type ExtraPaidInput } from "@/services/extra-work";
 import { timeOf } from "../attendance/shared";
 
 interface ExtraRow {
@@ -42,8 +45,9 @@ interface ExtraRow {
 const byCode = (a: Employee, b: Employee) => a.employee_code.localeCompare(b.employee_code, undefined, { numeric: true });
 
 export function ExtraWorkTab() {
-  const { company, canSeeSalary } = useAuth();
+  const { company, canSeeSalary, can } = useAuth();
   const L = useLookups();
+  const confirm = useConfirm();
   const [month, setMonth] = useState(todayISO().slice(0, 7));
   const [from, setFrom] = useState(`${todayISO().slice(0, 7)}-01`);
   const [to, setTo] = useState(monthEnd(todayISO()));
@@ -57,6 +61,10 @@ export function ExtraWorkTab() {
   const emps = useRows("employees", { order: [{ col: "full_name" }] });
   const att = useRows("attendance", { filters: [f.gte("date", lo), f.lte("date", hi)] });
   const structs = useRows("salary_structures", { filters: [f.eq("is_current", true)] });
+  const pays = useRows("extra_work_payments", { filters: [f.eq("month", start)] });
+  const paidBy = useMemo(() => new Map(pays.rows.map((p) => [p.employee_id, p])), [pays.rows]);
+  const mark = useAction((v: ExtraPaidInput[]) => markExtraPaid(start, v), { success: (n) => `${n} marked as paid for ${fmtMonth(start, true)}` });
+  const unmark = useAction((ids: string[]) => unmarkExtraPaid(ids), { success: (n) => `${n} marked as not paid` });
 
   const pickMonth = (m: string) => {
     if (!m) return;
@@ -119,7 +127,35 @@ export function ExtraWorkTab() {
   const totalAmt = rows.reduce((s, r) => s + r.amount, 0);
   const dayTotal = (d: string) => rows.reduce((s, r) => s + (r.mins[d] ?? 0), 0);
   const money = (r: ExtraRow, v: number) => (r.gross ? fmtMoney(v) : "—");
-  const period = lo === start && hi === end ? fmtMonth(start, true) : `${fmtDate(lo)} – ${fmtDate(hi)}`;
+  const fullMonth = lo === start && hi === end;
+  const period = fullMonth ? fmtMonth(start, true) : `${fmtDate(lo)} – ${fmtDate(hi)}`;
+
+  // "Paid" tick: one mark per employee and month, so it is set from the whole-month view.
+  const canMark = can("payroll", "edit") && fullMonth && !mark.isPending && !unmark.isPending;
+  const markHint = !can("payroll", "edit") ? "You can't change payroll" : !fullMonth ? "Show the whole month (clear the dates) to mark it paid" : undefined;
+  const paidRows = rows.filter((r) => paidBy.has(r.e.id));
+  const paidAmt = paidRows.reduce((s, r) => s + (Number(paidBy.get(r.e.id)!.amount) || 0), 0);
+  const allPaid = rows.length > 0 && paidRows.length === rows.length;
+  const changed = (r: ExtraRow) => {
+    const p = paidBy.get(r.e.id);
+    return !!p && fullMonth && (Number(p.minutes) !== r.total || Number(p.amount) !== r.amount);
+  };
+  const tickOne = async (r: ExtraRow, on: boolean) => {
+    const p = paidBy.get(r.e.id);
+    if (on) return mark.mutate([{ employee_id: r.e.id, minutes: r.total, amount: r.amount }]);
+    if (!p) return;
+    if (await confirm({ title: "Mark as not paid?", description: `${r.e.full_name}'s extra working for ${fmtMonth(start, true)} (${fmtMoney(Number(p.amount))}, marked paid on ${fmtDate(p.paid_on)}) will show as not paid.`, confirmText: "Mark not paid" })) unmark.mutate([p.id]);
+  };
+  const tickAll = async () => {
+    if (!allPaid) {
+      const todo = rows.filter((r) => !paidBy.has(r.e.id));
+      const amt = todo.reduce((s, r) => s + r.amount, 0);
+      if (await confirm({ title: `Mark ${todo.length} employee(s) as paid?`, description: `Extra working for ${fmtMonth(start, true)}${canSeeSalary ? ` · ${fmtMoney(amt)}` : ""}. Paid on ${fmtDate(todayISO())}.`, confirmText: "Mark paid" }))
+        mark.mutate(todo.map((r) => ({ employee_id: r.e.id, minutes: r.total, amount: r.amount })));
+    } else if (await confirm({ title: `Mark all ${rows.length} as not paid?`, description: `Takes the paid mark off everyone shown for ${fmtMonth(start, true)}.`, confirmText: "Mark not paid", destructive: true })) {
+      unmark.mutate(rows.map((r) => paidBy.get(r.e.id)!.id));
+    }
+  };
 
   const exportRows = () =>
     rows.map((r) => {
@@ -127,27 +163,29 @@ export function ExtraWorkTab() {
       for (const d of days) o[d.slice(8)] = r.mins[d] ? hhmm(r.mins[d]) : "";
       Object.assign(o, { Days: r.days, "Extra (h:mm)": hhmm(r.total), "Extra minutes": r.total });
       if (canSeeSalary) Object.assign(o, { "Rate per hour": r.gross ? Math.round(r.rate * 100) / 100 : "", Amount: r.gross ? r.amount : "" });
+      const p = paidBy.get(r.e.id);
+      o.Paid = p ? `Paid ${fmtDate(p.paid_on)}${canSeeSalary ? ` (${p.amount})` : ""}` : "";
       return o;
     });
 
   // Days, Total, ₹/hour and Amount stay pinned on the right while the days scroll.
-  const W = { days: 44, total: 56, rate: 76, amount: 92 } as const;
-  const pinned = (canSeeSalary ? ["days", "total", "rate", "amount"] : ["days", "total"]) as (keyof typeof W)[];
+  const W = { days: 44, total: 56, rate: 76, amount: 92, paid: 52 } as const;
+  const pinned = (canSeeSalary ? ["days", "total", "rate", "amount", "paid"] : ["days", "total", "paid"]) as (keyof typeof W)[];
   const pin = (k: keyof typeof W) => {
     const i = pinned.indexOf(k);
     const right = pinned.slice(i + 1).reduce((s, x) => s + W[x], 0);
     return { style: { right, width: W[k], minWidth: W[k] }, className: cn("sticky", i === 0 && "border-l shadow-[-6px_0_8px_-6px_rgba(0,0,0,0.15)]") };
   };
 
-  const loading = emps.isLoading || att.isLoading || structs.isLoading;
-  const err = emps.error || att.error || structs.error;
+  const loading = emps.isLoading || att.isLoading || structs.isLoading || pays.isLoading;
+  const err = emps.error || att.error || structs.error || pays.error;
 
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Employees with extra time" value={rows.length} icon={Users} loading={loading} />
         <StatCard label="Total extra time" value={hhmm(totalMin)} hint="hours : minutes" icon={Clock} tone="green" loading={loading} />
-        {canSeeSalary && <StatCard label="Extra working amount" value={fmtMoney(totalAmt)} hint="At each employee's own pay" icon={IndianRupee} tone="amber" loading={loading} />}
+        {canSeeSalary && <StatCard label="Extra working amount" value={fmtMoney(totalAmt)} hint={paidRows.length ? `Paid ${fmtMoney(paidAmt)} (${paidRows.length}) · to pay ${fmtMoney(rows.filter((r) => !paidBy.has(r.e.id)).reduce((s, r) => s + r.amount, 0))}` : "At each employee's own pay · none paid yet"} icon={IndianRupee} tone="amber" loading={loading} />}
         <StatCard label="Not counted" value={skipped} hint={skipNames.length ? skipNames.join(", ") : "Choose designations in Settings → Attendance"} icon={UserMinus} tone="slate" loading={loading} />
       </div>
 
@@ -157,7 +195,7 @@ export function ExtraWorkTab() {
           <>
             Time punched out after the shift ends on a full day (shift 9:00–5:30, out at 6:00 → 0:30).
             {minMin > 1 && ` Days with less than ${minMin} min extra are not counted.`}
-            {canSeeSalary && " Amount = monthly gross ÷ working days in the month ÷ shift hours × extra hours."}
+            {canSeeSalary && " Amount = monthly gross ÷ working days in the month ÷ shift hours × extra hours."} Tick Paid once the month's extra working is paid.
             {noShift > 0 && ` ${noShift} employee(s) have no shift and are not counted.`}
           </>
         }
@@ -227,6 +265,12 @@ export function ExtraWorkTab() {
                       <th {...pin("amount")} className={cn(pin("amount").className, "z-30 bg-secondary px-2 text-right font-semibold")} title="Pay for the extra minutes at the employee's own salary">Amount</th>
                     </>
                   )}
+                  <th {...pin("paid")} className={cn(pin("paid").className, "z-30 bg-secondary px-1 text-center font-semibold")} title={markHint ?? "Tick when the month's extra working is paid"}>
+                    <div className="flex flex-col items-center gap-0.5">
+                      <span>Paid</span>
+                      <Checkbox aria-label="Mark everyone shown as paid" checked={allPaid} disabled={!canMark || !rows.length} onCheckedChange={() => void tickAll()} />
+                    </div>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -263,6 +307,20 @@ export function ExtraWorkTab() {
                         <td {...pin("amount")} className={cn(pin("amount").className, "z-10 bg-card px-2 text-right text-sm font-semibold text-emerald-700 tabular dark:text-emerald-400")}>{money(r, r.amount)}</td>
                       </>
                     )}
+                    {(() => {
+                      const p = paidBy.get(r.e.id);
+                      const tip = p
+                        ? `Paid on ${fmtDate(p.paid_on)} · ${hhmm(Number(p.minutes))}${canSeeSalary ? ` · ${fmtMoney(Number(p.amount))}` : ""}${changed(r) ? ` · now ${hhmm(r.total)}${canSeeSalary ? ` / ${fmtMoney(r.amount)}` : ""} (changed after marking)` : ""}`
+                        : markHint ?? "Tick when paid";
+                      return (
+                        <td {...pin("paid")} className={cn(pin("paid").className, "z-10 px-1 text-center", p ? "bg-emerald-50 dark:bg-emerald-500/10" : "bg-card")} title={tip}>
+                          <div className="flex flex-col items-center gap-0.5">
+                            <Checkbox aria-label={`${r.e.full_name} extra working paid`} checked={!!p} disabled={!canMark} onCheckedChange={(v) => void tickOne(r, v === true)} />
+                            {changed(r) && <span className="text-[9px] leading-none font-semibold text-amber-600">changed</span>}
+                          </div>
+                        </td>
+                      );
+                    })()}
                   </tr>
                 ))}
               </tbody>
@@ -285,6 +343,9 @@ export function ExtraWorkTab() {
                       <td {...pin("amount")} className={cn(pin("amount").className, "z-30 bg-muted px-2 text-right text-sm text-emerald-700 tabular dark:text-emerald-400")}>{fmtMoney(totalAmt)}</td>
                     </>
                   )}
+                  <td {...pin("paid")} className={cn(pin("paid").className, "z-30 bg-muted text-center text-[10px] tabular")} title="Marked paid / shown">
+                    {paidRows.length}/{rows.length}
+                  </td>
                 </tr>
               </tfoot>
             </table>

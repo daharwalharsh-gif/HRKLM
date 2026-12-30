@@ -30,6 +30,7 @@ export const EMPLOYEE_TABLE_RULES: Partial<Record<TableName, Rule>> = {
   leave_register: R("leave", false, false, false, true),
   bonus_register: R("payroll", false, false, false, false),
   salary_advances: R("payroll", false, false, false, false),
+  extra_work_payments: R("payroll", false, false, false, false),
   tasks: R("tasks", false, true, false, true),
   performance: R("performance", false, true, false, true),
   expenses: R("expenses", true, true, true, true),

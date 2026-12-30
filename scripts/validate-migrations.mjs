@@ -149,7 +149,7 @@ console.log("\nContract: schema vs src/data/types.ts");
     if (tm) tableMap.set(tm[1], tm[2]);
     if (/^\}/.test(line)) break;
   }
-  check(registry && tableMap.size === 33, `Tables registry lists 33 tables (found ${tableMap.size})`);
+  check(registry && tableMap.size === 34, `Tables registry lists 34 tables (found ${tableMap.size})`);
 
   const { rows: dbTables } = await db.query(
     `select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1`,
@@ -653,6 +653,23 @@ console.log("\nAdvance pay (0008)");
   check(other.rows.length === 0, "another company cannot see advances");
   const aud = await as(A, `select count(*)::int as n from audit_logs where entity = 'salary_advances'`);
   check(aud.rows[0].n >= 1, `advances are audit-logged (${aud.rows[0].n})`);
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nExtra working paid (0010)");
+{
+  const p = await as(A, `insert into extra_work_payments (employee_id, month, minutes, amount, paid_on) values ($1, '2026-12-01', 90, 250, '2026-12-31') returning id, company_id`, [carol.id]);
+  check(p.rows.length === 1 && p.rows[0].company_id === acme, "admin marks extra working paid (company filled in)");
+  await expectError("one paid mark per employee and month", () => as(A, `insert into extra_work_payments (employee_id, month, minutes, amount, paid_on) values ($1, '2026-12-01', 10, 5, '2026-12-31')`, [carol.id]), /duplicate|unique/i);
+  await expectError("month is the first of a month", () => as(A, `insert into extra_work_payments (employee_id, month, minutes, amount, paid_on) values ($1, '2026-11-15', 10, 5, '2026-12-31')`, [carol.id]), /check/i);
+  const own = await as(C, `select employee_id from extra_work_payments`);
+  check(own.rows.length === 1 && own.rows[0].employee_id === carol.id, "Carol reads her own extra working payment");
+  const selfUpd = await as(C, `update extra_work_payments set amount = 1 where employee_id = $1 returning id`, [carol.id]);
+  check(selfUpd.rows.length === 0, "Carol cannot change it");
+  const other = await as(B, `select id from extra_work_payments`);
+  check(other.rows.length === 0, "another company cannot see it");
+  const aud = await as(A, `select count(*)::int as n from audit_logs where entity = 'extra_work_payments'`);
+  check(aud.rows[0].n >= 1, `paid marks are audit-logged (${aud.rows[0].n})`);
 }
 
 // ---------------------------------------------------------------------------
