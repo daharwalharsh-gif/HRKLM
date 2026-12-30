@@ -130,6 +130,15 @@ export function ExtraWorkTab() {
       return o;
     });
 
+  // Days, Total, ₹/hour and Amount stay pinned on the right while the days scroll.
+  const W = { days: 44, total: 56, rate: 76, amount: 92 } as const;
+  const pinned = (canSeeSalary ? ["days", "total", "rate", "amount"] : ["days", "total"]) as (keyof typeof W)[];
+  const pin = (k: keyof typeof W) => {
+    const i = pinned.indexOf(k);
+    const right = pinned.slice(i + 1).reduce((s, x) => s + W[x], 0);
+    return { style: { right, width: W[k], minWidth: W[k] }, className: cn("sticky", i === 0 && "border-l shadow-[-6px_0_8px_-6px_rgba(0,0,0,0.15)]") };
+  };
+
   const loading = emps.isLoading || att.isLoading || structs.isLoading;
   const err = emps.error || att.error || structs.error;
 
@@ -197,7 +206,7 @@ export function ExtraWorkTab() {
           <p className="py-12 text-center text-sm text-muted-foreground">No extra working in {period}.</p>
         ) : (
           <div className="scrollbar-thin max-h-[65vh] overflow-auto">
-            <table className="w-full border-collapse text-xs">
+            <table className="w-full border-separate border-spacing-0 text-xs [&_td]:border-r [&_td]:border-b [&_td]:border-border [&_th]:border-r [&_th]:border-b [&_th]:border-border">
               <thead className="sticky top-0 z-20 bg-muted">
                 <tr>
                   <th className="sticky left-0 z-30 min-w-[190px] bg-muted px-3 py-2 text-left font-semibold">Employee</th>
@@ -210,19 +219,19 @@ export function ExtraWorkTab() {
                       </th>
                     );
                   })}
-                  <th className="min-w-[40px] bg-secondary px-1 text-center font-semibold" title="Days with extra time">Days</th>
-                  <th className="min-w-[52px] bg-secondary px-1 text-center font-semibold" title="Total extra time (h:mm)">Total</th>
+                  <th {...pin("days")} className={cn(pin("days").className, "z-30 bg-secondary px-1 text-center font-semibold")} title="Days with extra time">Days</th>
+                  <th {...pin("total")} className={cn(pin("total").className, "z-30 bg-secondary px-1 text-center font-semibold")} title="Total extra time (h:mm)">Total</th>
                   {canSeeSalary && (
                     <>
-                      <th className="min-w-[64px] bg-secondary px-1 text-right font-semibold" title="Monthly gross ÷ working days ÷ shift hours">₹ / hour</th>
-                      <th className="min-w-[72px] bg-secondary px-2 text-right font-semibold">Amount</th>
+                      <th {...pin("rate")} className={cn(pin("rate").className, "z-30 bg-secondary px-1 text-right font-semibold")} title="Monthly gross ÷ working days ÷ shift hours">₹ / hour</th>
+                      <th {...pin("amount")} className={cn(pin("amount").className, "z-30 bg-secondary px-2 text-right font-semibold")} title="Pay for the extra minutes at the employee's own salary">Amount</th>
                     </>
                   )}
                 </tr>
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.e.id} className="border-b hover:bg-muted/40">
+                  <tr key={r.e.id} className="hover:bg-muted/40">
                     <td className="sticky left-0 z-10 bg-card px-3 py-1.5">
                       <p className="truncate font-medium">{r.e.full_name}</p>
                       <p className="truncate text-[10px] text-muted-foreground">
@@ -236,7 +245,7 @@ export function ExtraWorkTab() {
                           {m ? (
                             <span
                               className="flex h-6 w-full items-center justify-center rounded bg-blue-100 text-[10px] font-semibold text-blue-800 tabular dark:bg-blue-500/20 dark:text-blue-200"
-                              title={`${r.e.full_name} · ${fmtDate(d)} · shift ends ${timeOf(shiftEndAt(d, r.shift).toISOString())} · punched out ${r.outs[d]} · ${hhmm(m)} extra`}
+                              title={`${r.e.full_name} · ${fmtDate(d)} · shift ends ${timeOf(shiftEndAt(d, r.shift).toISOString())} · punched out ${r.outs[d]} · ${hhmm(m)} extra${canSeeSalary && r.gross ? ` · ₹${((m * r.rate) / 60).toFixed(2)}` : ""}`}
                             >
                               {hhmm(m)}
                             </span>
@@ -244,14 +253,14 @@ export function ExtraWorkTab() {
                         </td>
                       );
                     })}
-                    <td className="text-center tabular">{r.days}</td>
-                    <td className="text-center font-semibold text-blue-700 tabular dark:text-blue-300">{hhmm(r.total)}</td>
+                    <td {...pin("days")} className={cn(pin("days").className, "z-10 bg-card text-center tabular")}>{r.days}</td>
+                    <td {...pin("total")} className={cn(pin("total").className, "z-10 bg-card text-center font-semibold text-blue-700 tabular dark:text-blue-300")}>{hhmm(r.total)}</td>
                     {canSeeSalary && (
                       <>
-                        <td className="px-1 text-right text-muted-foreground tabular" title={r.gross ? undefined : r.e.salary_type === "piece_rate" ? "Piece rate – no monthly salary" : "No salary structure"}>
+                        <td {...pin("rate")} className={cn(pin("rate").className, "z-10 bg-card px-1 text-right text-muted-foreground tabular")} title={r.gross ? undefined : r.e.salary_type === "piece_rate" ? "Piece rate – no monthly salary" : "No salary structure"}>
                           {r.gross ? fmtMoney(Math.round(r.rate * 100) / 100) : "—"}
                         </td>
-                        <td className="px-2 text-right font-semibold tabular">{money(r, r.amount)}</td>
+                        <td {...pin("amount")} className={cn(pin("amount").className, "z-10 bg-card px-2 text-right text-sm font-semibold text-emerald-700 tabular dark:text-emerald-400")}>{money(r, r.amount)}</td>
                       </>
                     )}
                   </tr>
@@ -268,12 +277,12 @@ export function ExtraWorkTab() {
                       </td>
                     );
                   })}
-                  <td className="text-center tabular">{rows.reduce((s, r) => s + r.days, 0)}</td>
-                  <td className="text-center text-blue-700 tabular dark:text-blue-300">{hhmm(totalMin)}</td>
+                  <td {...pin("days")} className={cn(pin("days").className, "z-30 bg-muted text-center tabular")}>{rows.reduce((s, r) => s + r.days, 0)}</td>
+                  <td {...pin("total")} className={cn(pin("total").className, "z-30 bg-muted text-center text-blue-700 tabular dark:text-blue-300")}>{hhmm(totalMin)}</td>
                   {canSeeSalary && (
                     <>
-                      <td />
-                      <td className="px-2 text-right tabular">{fmtMoney(totalAmt)}</td>
+                      <td {...pin("rate")} className={cn(pin("rate").className, "z-30 bg-muted")} />
+                      <td {...pin("amount")} className={cn(pin("amount").className, "z-30 bg-muted px-2 text-right text-sm text-emerald-700 tabular dark:text-emerald-400")}>{fmtMoney(totalAmt)}</td>
                     </>
                   )}
                 </tr>
