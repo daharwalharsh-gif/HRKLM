@@ -33,6 +33,7 @@ import { cn } from "@/lib/utils";
 import { reviseSalary, type SalaryInput } from "@/services/employees";
 import { createRun, deleteRun, lockAttendance, processEmployee, processRun } from "@/services/payroll";
 import { PayrollPipeline } from "./payroll-run";
+import { ExtraWorkTab } from "./extra-work";
 
 /* ------------------------------------------------------------------ */
 /* Monthly cost chart (single series → one colour, no legend)          */
@@ -605,7 +606,7 @@ const RUN_PRESETS: PeriodPreset[] = ["any", "month", "last_month", "pick_month",
 export function PayrollPage() {
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "structures" ? "structures" : "runs";
+  const tab = params.get("tab") === "structures" ? "structures" : params.get("tab") === "extra" ? "extra" : "runs";
   const { can } = useAuth();
   const confirm = useConfirm();
   const runsQ = useRows("payroll", { order: [{ col: "month", asc: false }] });
@@ -715,6 +716,7 @@ export function PayrollPage() {
         <TabsList className="mb-4">
           <TabsTrigger value="runs">Payroll runs</TabsTrigger>
           <TabsTrigger value="structures">Salary structures</TabsTrigger>
+          <TabsTrigger value="extra">Extra working</TabsTrigger>
         </TabsList>
 
         <TabsContent value="runs" className="space-y-6">
@@ -819,6 +821,10 @@ export function PayrollPage() {
 
         <TabsContent value="structures">
           <StructuresTab />
+        </TabsContent>
+
+        <TabsContent value="extra">
+          <ExtraWorkTab />
         </TabsContent>
       </Tabs>
 

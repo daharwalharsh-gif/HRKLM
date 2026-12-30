@@ -706,6 +706,7 @@ function PayrollTab() {
 
 function AttendanceTab() {
   const { company, can } = useAuth();
+  const L = useLookups();
   const save = useSaveCompany();
   const [s, setS] = useState(() => mergedSettings(company));
   useEffect(() => setS(mergedSettings(company)), [company]);
@@ -766,7 +767,35 @@ function AttendanceTab() {
             disabled={!editable}
             hint="Every N late marks in a month cut ½ day of pay (4: 4 late = ½ day, 8 = 1 day, 12 = 1½ …). 0 = off. Late = after the shift's start + grace."
           />
+          <NumberField
+            label="Minimum extra time per day"
+            suffix="min"
+            step={1}
+            value={a.extra_work_min_minutes ?? 0}
+            onChange={(n) => setA("extra_work_min_minutes", Math.max(0, Math.floor(n || 0)))}
+            disabled={!editable}
+            hint="Extra working (after the shift ends) shorter than this on a day is not counted. 0 = every minute counts."
+          />
         </div>
+        <Field label="No extra working for" hint="People with these designations get no extra working (time after the shift ends) in Payroll → Extra working.">
+          <div className="flex flex-wrap gap-2">
+            {L.desigOptions.map((d) => {
+              const on = (a.no_extra_work_designations ?? []).includes(d.value);
+              return (
+                <button
+                  key={d.value}
+                  type="button"
+                  disabled={!editable}
+                  aria-pressed={on}
+                  onClick={() => setA("no_extra_work_designations", on ? (a.no_extra_work_designations ?? []).filter((x) => x !== d.value) : [...(a.no_extra_work_designations ?? []), d.value])}
+                  className={cn("rounded-full border px-3 py-1 text-xs font-medium transition", on ? "border-brand-blue bg-brand-blue text-white" : "bg-card hover:bg-muted")}
+                >
+                  {d.label}
+                </button>
+              );
+            })}
+          </div>
+        </Field>
         <div className="grid gap-3 lg:grid-cols-2">
           <ToggleRow label="Allow web check-in / check-out" hint="Employees mark attendance from the portal" checked={a.allow_web_checkin} onChange={(v) => setA("allow_web_checkin", v)} disabled={!editable} />
           <Field label="Past working days with no attendance record" hint="Used by monthly summaries and payroll.">

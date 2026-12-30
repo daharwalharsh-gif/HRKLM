@@ -40,6 +40,10 @@ export interface CompanySettings {
     unmarked_as: "absent" | "present";
     /** Every N late marks in a month cut ½ day of pay (4 → 4 late = ½ day, 8 = 1 day …); 0 or missing: off. */
     late_marks_per_half_day?: number;
+    /** Designations whose people get no extra working (time after the shift ends), e.g. Karigar. */
+    no_extra_work_designations?: string[];
+    /** Extra working shorter than this on a day is not counted (0 or missing: every minute counts). */
+    extra_work_min_minutes?: number;
   };
   payroll: {
     proration: "calendar_days" | "fixed_26" | "fixed_30";
