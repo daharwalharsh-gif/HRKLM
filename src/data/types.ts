@@ -712,7 +712,9 @@ export type ExitStatus =
   | "settlement"
   | "completed"
   | "rejected"
-  | "withdrawn";
+  | "withdrawn"
+  /** Stopped by HR before completion (a new exit can be started). */
+  | "cancelled";
 
 export interface ExitChecklistItem {
   key: string;
@@ -732,6 +734,8 @@ export interface ExitSettlement {
   notice_recovery: number;
   other_deductions: number;
   net_payable: number;
+  /** How the suggested bonus was worked out (bonus sheet days, rate, advance, paid). */
+  bonus_note?: string | null;
 }
 
 export interface ExitRequest extends EmployeeRow {

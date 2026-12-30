@@ -426,6 +426,10 @@ console.log("\nSelf-service guards");
   check(ex.rows.length === 1, "Carol can submit a resignation");
   const wd = await as(C, `update exit_requests set status = 'withdrawn' where id = $1 returning status`, [ex.rows[0].id]);
   check(wd.rows[0]?.status === "withdrawn", "Carol can withdraw her resignation");
+  const cx = (await as(C, `insert into exit_requests (employee_id, resignation_date, reason) values ($1, $2, 'Second try') returning id`, [carol.id, today])).rows[0];
+  const cn = await as(A, `update exit_requests set status = 'cancelled', remarks = 'Cancelled by HR' where id = $1 returning status`, [cx.id]);
+  check(cn.rows[0]?.status === "cancelled", "HR can cancel an exit under way (0009)");
+  await expectError("Carol cannot cancel an exit herself", () => as(C, `update exit_requests set status = 'cancelled' where id = $1`, [cx.id]), /cannot|not allowed|no longer/);
 
   const exp = (await as(C, `insert into expenses (employee_id, title, category, expense_date, amount) values ($1, 'Taxi', 'travel', $2, 450) returning id`, [carol.id, today])).rows[0];
   await expectError("Carol cannot approve her own expense", () =>

@@ -363,6 +363,7 @@ export function FormDialog({
   onSubmit,
   wide,
   children,
+  after,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -374,6 +375,8 @@ export function FormDialog({
   onSubmit: (values: Values) => Promise<unknown> | unknown;
   wide?: boolean;
   children?: ReactNode;
+  /** Shown under the fields, with the values typed so far (e.g. a preview that follows them). */
+  after?: (values: Values, set: (patch: Values) => void) => ReactNode;
 }) {
   const [values, setValues] = useState<Values>(initial ?? {});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -425,6 +428,7 @@ export function FormDialog({
                 />
               ))}
           </div>
+          {after?.(values, (patch) => setValues((s) => ({ ...s, ...patch })))}
           <DialogFooter className="mt-6">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
               Cancel

@@ -20,6 +20,9 @@ import { useLookups } from "@/hooks/use-lookups";
 import { exportExcel } from "@/lib/excel";
 import { addMonths, fmtDate, fmtMoney, fmtMonth, monthStart, todayISO } from "@/lib/format";
 import { exportTablePdf, rs } from "@/lib/pdf";
+import { installmentPlan, planProblem } from "@/lib/advances";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { addAdvance, deleteAdvance, updateAdvance, type AdvanceResult } from "@/services/advances";
 import { AdvanceImportDialog } from "./advance-import-dialog";
 
@@ -84,7 +87,9 @@ export function AdvancesPage() {
     async (v: Values): Promise<{ r: AdvanceResult; adding: boolean }> => {
       const deduct = `${v.deduct_month}-01`;
       if (form.adv) return { r: await updateAdvance(actor, form.adv, { paid_on: v.paid_on, amount: Number(v.amount), deduct_month: deduct, remarks: v.remarks ?? null }), adding: false };
-      return { r: await addAdvance(actor, { employee_id: v.employee_id, paid_on: v.paid_on, amount: Number(v.amount), deduct_month: deduct, installments: Number(v.installments) || 1, remarks: v.remarks ?? null }), adding: true };
+      const n = Math.floor(Number(v.installments) || 1);
+      const amounts = n > 1 ? planFor(v).plan : null;
+      return { r: await addAdvance(actor, { employee_id: v.employee_id, paid_on: v.paid_on, amount: Number(v.amount), deduct_month: deduct, installments: n, amounts, remarks: v.remarks ?? null }), adding: true };
     },
     { success: ({ r, adding }) => resultText(adding ? (r.rows.length > 1 ? `Advance added in ${r.rows.length} installments` : "Advance added") : "Advance updated", r) },
   );
@@ -101,7 +106,7 @@ export function AdvancesPage() {
     { name: "amount", label: "Advance amount (₹)", type: "number", required: true, min: 1, step: 1 },
     { name: "paid_on", label: "Paid on", type: "date", required: true },
     { name: "deduct_month", label: "Deduct from salary of", type: "month", required: true, hint: "That month's salary sheet and payslip show it under Advance." },
-    ...(form.adv ? [] : [{ name: "installments", label: "Installments", type: "number", min: 1, max: 24, step: 1, hint: "1 = whole amount that month; 3 = split over 3 months." } as FieldDef]),
+    ...(form.adv ? [] : [{ name: "installments", label: "Installments", type: "number", min: 1, max: 24, step: 1, hint: "1 = whole amount that month; 2 or more = set each month's amount below." } as FieldDef]),
     { name: "remarks", label: "Remarks", type: "textarea", span: 2, placeholder: "Optional — e.g. cash, medical, festival" },
   ];
 
@@ -228,8 +233,73 @@ export function AdvancesPage() {
         }
         submitText={editing ? "Save advance" : "Add advance"}
         onSubmit={(v) => save.mutateAsync(v)}
+        after={editing ? undefined : (v, set) => <InstallmentPlan values={v} set={set} />}
       />
       {importing && <AdvanceImportDialog onClose={() => setImporting(false)} />}
+    </div>
+  );
+}
+
+/** The installments of the advance being added: typed amounts for the first months, the last takes the rest. */
+function planFor(v: Values) {
+  const amount = Number(v.amount) || 0;
+  const n = Math.floor(Number(v.installments) || 1);
+  const key = `${amount}|${n}`;
+  const typed: string[] | null = v.plan_key === key && Array.isArray(v.plan) ? v.plan : null;
+  return { amount, n, key, typed, plan: installmentPlan(amount, n, typed) };
+}
+
+function InstallmentPlan({ values, set }: { values: Values; set: (patch: Values) => void }) {
+  const { amount, n, key, typed, plan } = planFor(values);
+  const month = typeof values.deduct_month === "string" && /^\d{4}-\d{2}$/.test(values.deduct_month) ? values.deduct_month : null;
+  if (n < 2 || n > 24 || !(amount > 0) || !month) return null;
+  const problem = planProblem(amount, plan);
+  const change = (k: number, text: string) => {
+    const next = Array.from({ length: n - 1 }, (_, j) => (typed?.[j] ?? String(plan[j])));
+    next[k] = text;
+    set({ plan: next, plan_key: key });
+  };
+  return (
+    <div className="mt-4 rounded-xl border bg-muted/30 p-3">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-sm font-medium">Installment plan</p>
+        {typed && (
+          <button type="button" className="text-xs text-primary hover:underline" onClick={() => set({ plan: null, plan_key: null })}>
+            Split equally
+          </button>
+        )}
+      </div>
+      <p className="mb-3 text-xs text-muted-foreground">Type how much to deduct each month. The last month takes what is left.</p>
+      <ol className="space-y-2">
+        {plan.map((p, k) => {
+          const last = k === n - 1;
+          return (
+            <li key={k} className="grid grid-cols-[1.5rem_minmax(0,1fr)_9rem] items-center gap-2">
+              <span className="text-xs text-muted-foreground tabular">{k + 1}.</span>
+              <span className="truncate text-sm">{fmtMonth(addMonths(`${month}-01`, k), true)}</span>
+              {last ? (
+                <span aria-label={`Installment ${k + 1} amount`} className={cn("rounded-md border border-dashed px-3 py-1.5 text-right text-sm font-semibold tabular", p <= 0 && "border-red-300 text-red-600")}>
+                  {fmtMoney(p)}
+                </span>
+              ) : (
+                <Input
+                  type="number"
+                  min={1}
+                  step={1}
+                  aria-label={`Installment ${k + 1} amount`}
+                  value={typed?.[k] ?? String(p)}
+                  placeholder={String(p)}
+                  onChange={(e) => change(k, e.target.value)}
+                  className="h-8 text-right tabular"
+                />
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      <p className={cn("mt-3 text-xs", problem ? "text-red-600" : "text-muted-foreground")}>
+        {problem ?? `Total ${fmtMoney(plan.reduce((a, b) => a + b, 0))} over ${n} months`}
+      </p>
     </div>
   );
 }

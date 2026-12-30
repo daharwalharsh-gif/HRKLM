@@ -1225,7 +1225,7 @@ export function ExitTab({ emp, self }: TabProps) {
   if (reqs.isLoading) return <LoadingState />;
   if (reqs.error) return <ErrorState error={reqs.error} retry={reqs.refetch} />;
   const rows = reqs.data?.rows ?? [];
-  const x = rows.find((r) => !["rejected", "withdrawn"].includes(r.status)) ?? rows[0];
+  const x = rows.find((r) => !["rejected", "withdrawn", "cancelled"].includes(r.status)) ?? rows[0];
   const isActive = ACTIVE.includes(emp.status);
 
   if (!x) {
@@ -1242,7 +1242,7 @@ export function ExitTab({ emp, self }: TabProps) {
   }
 
   const step = EXIT_FLOW.indexOf(x.status);
-  const closed = ["rejected", "withdrawn"].includes(x.status);
+  const closed = ["rejected", "withdrawn", "cancelled"].includes(x.status);
   return (
     <div className="space-y-6">
       <Section

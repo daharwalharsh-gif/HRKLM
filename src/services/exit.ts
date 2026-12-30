@@ -4,11 +4,17 @@
  * → Finance Clearance → Full & Final Settlement → Employee Deactivation.
  */
 import { db, f, DataError } from "@/data";
-import type { Employee, ExitRequest, ExitSettlement } from "@/data/types";
+import type { Company, Employee, ExitRequest, ExitSettlement } from "@/data/types";
+import { summarizeMonth, weeklyOffsFor } from "@/lib/attendance";
+import { computeBonus } from "@/lib/bonus";
 import { EXIT_CHECKLIST } from "@/lib/constants";
-import { addDays, daysInMonth, diffDays, fmtDate, monthStart, yearsBetween } from "@/lib/format";
+import { addDays, daysInMonth, diffDays, fmtDate, fmtMonth, monthEnd, monthStart, weekday, yearsBetween } from "@/lib/format";
 import { gratuity } from "@/lib/payroll";
+import { fyLabel, fyOf, loadBonusEntry } from "./bonus";
 import { type Actor, notifyEmployee, notifyPermission, workflowSettings } from "./common";
+
+/** An exit in one of these steps is still under way (it can be cancelled). */
+export const EXIT_OPEN: ExitRequest["status"][] = ["submitted", "manager_approved", "hr_approved", "notice_period", "clearance", "settlement"];
 
 export interface ResignInput {
   employee: Employee;
@@ -20,7 +26,7 @@ export interface ResignInput {
 
 export async function submitExit(actor: Actor, i: ResignInput) {
   const wf = await workflowSettings("exit");
-  const { rows } = await db.list("exit_requests", { filters: [f.eq("employee_id", i.employee.id), f.in("status", ["submitted", "manager_approved", "hr_approved", "notice_period", "clearance", "settlement"])] });
+  const { rows } = await db.list("exit_requests", { filters: [f.eq("employee_id", i.employee.id), f.in("status", EXIT_OPEN)] });
   if (rows.length) throw new DataError("An exit request is already in progress for this employee.");
   const notice = Number(wf.default_notice_days ?? 30);
   const [req] = await db.insert("exit_requests", [
@@ -78,6 +84,22 @@ export async function withdrawExit(req: ExitRequest) {
   return db.update("exit_requests", req.id, { status: "withdrawn" });
 }
 
+/**
+ * HR stops an exit at any step before it is completed. The employee goes back to Active
+ * and a new exit can be started for them. Checklist ticks and any saved settlement stay
+ * on the cancelled request for reference.
+ */
+export async function cancelExit(actor: Actor, req: ExitRequest, reason: string) {
+  const cur = await db.get("exit_requests", req.id);
+  if (!cur || !EXIT_OPEN.includes(cur.status)) throw new DataError("Only an exit that is still under way can be cancelled.");
+  const updated = await db.update("exit_requests", req.id, { status: "cancelled", remarks: reason });
+  const emp = await db.get("employees", req.employee_id);
+  if (emp?.status === "on_notice") await db.update("employees", emp.id, { status: "active" });
+  await notifyEmployee(req.employee_id, { title: "Exit cancelled", message: reason, type: "info", link: "/me/exit" });
+  void actor;
+  return updated;
+}
+
 /** Return every asset held by the employee to inventory. */
 export async function returnAllAssets(employeeId: string) {
   const { rows } = await db.list("assets", { filters: [f.eq("employee_id", employeeId)] });
@@ -102,10 +124,78 @@ export async function toggleChecklist(actor: Actor, req: ExitRequest, key: strin
   return db.update("exit_requests", req.id, { checklist, status });
 }
 
+/**
+ * Bonus due on exit for the financial year of the last working day, worked out like the
+ * Bonus sheet: each month's paid days from the bonus register, else that month's payroll.
+ * Months up to the last working day that have neither use attendance (to the last working
+ * day); months after it count 0. Advance bonus and bonus already paid are taken off.
+ */
+export async function exitBonus(company: Company, emp: Employee, lwd: string): Promise<{ amount: number; note: string }> {
+  const fy = fyOf(lwd);
+  const { months, rules, weeklyOffs, entry } = await loadBonusEntry(company, fy, emp);
+  const lastYm = lwd.slice(0, 7);
+  const days = { ...entry.days };
+  for (const ym of months) if (ym > lastYm) days[ym] = 0;
+  const fill = months.filter((ym) => ym <= lastYm && entry.source[ym] === "none" && `${ym}-31` >= emp.date_of_joining);
+  const fromAttendance: string[] = [];
+  const noData: string[] = [];
+  if (fill.length) {
+    const from = `${fill[0]}-01`;
+    const [att, hol, leaves, types, shift] = await Promise.all([
+      db.list("attendance", { filters: [f.eq("employee_id", emp.id), f.gte("date", from), f.lte("date", lwd)] }),
+      db.list("holidays", { filters: [f.gte("date", from), f.lte("date", lwd)] }),
+      db.list("leave_requests", { filters: [f.eq("employee_id", emp.id), f.eq("status", "approved"), f.lte("from_date", lwd), f.gte("to_date", from)] }),
+      db.list("leave_types"),
+      emp.shift_id ? db.get("shifts", emp.shift_id) : Promise.resolve(null),
+    ]);
+    const offs = weeklyOffsFor(shift, company.settings);
+    const paidType = new Map(types.rows.map((t) => [t.id, t.is_paid]));
+    const paidLeave = new Map(leaves.rows.map((l) => [l.id, paidType.get(l.leave_type_id) ?? true]));
+    const holidays = new Set(hol.rows.map((h) => h.date));
+    for (const ym of fill) {
+      const records = att.rows.filter((a) => a.date.startsWith(ym));
+      if (!records.length) {
+        noData.push(ym);
+        continue;
+      }
+      const end = monthEnd(`${ym}-01`);
+      const s = summarizeMonth({
+        month: `${ym}-01`,
+        dateOfJoining: emp.date_of_joining,
+        dateOfExit: lwd,
+        records,
+        holidays,
+        weeklyOffs: offs,
+        paidLeave,
+        asOf: lwd < end ? lwd : end,
+        unmarkedAs: company.settings.attendance.unmarked_as ?? "absent",
+        lateMarksPerHalfDay: company.settings.attendance.late_marks_per_half_day,
+      });
+      // Paid days as on the salary sheet: worked days + paid leave + holidays on working days.
+      const workdayHolidays = Object.entries(s.days).filter(([d, st]) => st === "holiday" && !offs.includes(weekday(d))).length;
+      days[ym] = s.present + s.half_days * 0.5 - s.late_cut + s.paid_leave + workdayHolidays;
+      fromAttendance.push(ym);
+    }
+  }
+  const reg = entry.reg;
+  const r = computeBonus(fy, { cls: entry.cls, days, advance_due: reg?.advance_due ?? 0, paid: reg?.paid ?? 0, first_rate: reg?.first_rate ?? null, revised_rate: reg?.revised_rate ?? null }, rules, weeklyOffs);
+  const label = `Bonus FY ${fyLabel(fy)}`;
+  if (r.error) return { amount: 0, note: `${label}: ${r.error}` };
+  const rs = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN");
+  const parts = [`${label}: ${r.total_days} paid days to ${fmtMonth(lastYm + "-01")}, ${rules.percent}% bonus ${rs(r.bonus)}`];
+  if (reg?.advance_due) parts.push(`− advance ${rs(reg.advance_due)}`);
+  if (reg?.paid) parts.push(`− already paid ${rs(reg.paid)}`);
+  let note = parts.join(" ") + (parts.length > 1 ? ` = ${rs(Math.max(0, r.payable))}.` : ".");
+  if (fromAttendance.length) note += ` Days for ${fromAttendance.map((ym) => fmtMonth(ym + "-01")).join(", ")} from attendance.`;
+  if (noData.length) note += ` No days for ${noData.map((ym) => fmtMonth(ym + "-01")).join(", ")} (enter them in the Bonus sheet).`;
+  return { amount: Math.max(0, r.payable), note };
+}
+
 /** Suggested full & final settlement. */
-export async function suggestSettlement(req: ExitRequest): Promise<ExitSettlement> {
+export async function suggestSettlement(req: ExitRequest, company: Company): Promise<ExitSettlement> {
   const emp = await db.get("employees", req.employee_id);
   const lwd = req.last_working_day ?? req.requested_last_day ?? new Date().toISOString().slice(0, 10);
+  const bonus = emp ? await exitBonus(company, emp, lwd) : { amount: 0, note: null };
   const [{ rows: st }, { rows: bal }, { rows: types }] = await Promise.all([
     db.list("salary_structures", { filters: [f.eq("employee_id", req.employee_id), f.eq("is_current", true)] }),
     db.list("leave_balances", { filters: [f.eq("employee_id", req.employee_id), f.eq("year", Number(lwd.slice(0, 4)))] }),
@@ -126,11 +216,12 @@ export async function suggestSettlement(req: ExitRequest): Promise<ExitSettlemen
     pending_salary: Math.round(dailyGross * workedDays),
     leave_encashment: Math.round((basic / 26) * elDays),
     gratuity: emp?.gratuity_eligible || years >= 5 ? gratuity(basic, years) : 0,
-    bonus: 0,
+    bonus: bonus.amount,
     other_earnings: 0,
     notice_recovery: req.exit_type === "resignation" ? Math.round(dailyGross * shortfall) : 0,
     other_deductions: 0,
     net_payable: 0,
+    bonus_note: bonus.note,
   };
   r.net_payable = r.pending_salary + r.leave_encashment + r.gratuity + r.bonus + r.other_earnings - r.notice_recovery - r.other_deductions;
   return r;

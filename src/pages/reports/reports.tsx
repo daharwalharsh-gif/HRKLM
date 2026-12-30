@@ -1717,7 +1717,7 @@ function ExitReport({ meta }: { meta: ReportMeta }) {
     const doj = L.emp(x.employee_id)?.date_of_joining;
     return doj ? Math.max(0, yearsBetween(doj, endOf(x))) : null;
   };
-  const effective = rows.filter((x) => x.status !== "rejected" && x.status !== "withdrawn");
+  const effective = rows.filter((x) => x.status !== "rejected" && x.status !== "withdrawn" && x.status !== "cancelled");
   const completed = rows.filter((x) => x.status === "completed").length;
   const open = effective.length - completed;
   const tenures = effective.map(tenureYrs).filter((t): t is number => t !== null);

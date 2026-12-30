@@ -12,6 +12,7 @@ import type { AdvanceImportParse, AdvanceImportRow } from "@/lib/advance-import"
 import { addMonths, fmtMonth, monthStart } from "@/lib/format";
 import type { Actor } from "./common";
 import { matchCards } from "./el";
+import { planProblem, splitAmount } from "@/lib/advances";
 import { processEmployee } from "./payroll";
 
 export interface AdvanceInput {
@@ -20,8 +21,10 @@ export interface AdvanceInput {
   amount: number;
   /** Any date in the first month to deduct from. */
   deduct_month: string;
-  /** Equal monthly deductions starting at `deduct_month` (1 = all at once). */
+  /** Monthly deductions starting at `deduct_month` (1 = all at once). */
   installments: number;
+  /** Amount of each installment, in month order (blank = equal installments). Must add up to `amount`. */
+  amounts?: number[] | null;
   remarks: string | null;
 }
 
@@ -64,12 +67,7 @@ async function refreshSlips(actor: Actor, employeeId: string, months: string[]):
   return { slips, failed };
 }
 
-/** Whole-rupee installments that add up to the amount (the last one takes the remainder). */
-export function splitAmount(amount: number, parts: number): number[] {
-  const n = Math.max(1, Math.floor(parts));
-  const each = Math.floor(amount / n);
-  return Array.from({ length: n }, (_, i) => (i < n - 1 ? each : Math.round((amount - each * (n - 1)) * 100) / 100));
-}
+export { splitAmount };
 
 function check(i: Pick<AdvanceInput, "employee_id" | "paid_on" | "amount" | "deduct_month">) {
   if (!i.employee_id) throw new DataError("Select the employee.");
@@ -85,7 +83,13 @@ export async function addAdvance(actor: Actor, i: AdvanceInput): Promise<Advance
   const first = monthStart(i.deduct_month);
   const months = Array.from({ length: n }, (_, k) => addMonths(first, k));
   for (const m of months) await assertOpen(m, "deduct the advance from a later month.");
-  const parts = splitAmount(Number(i.amount), n);
+  let parts = splitAmount(Number(i.amount), n);
+  if (i.amounts?.length) {
+    if (i.amounts.length !== n) throw new DataError(`Give an amount for each of the ${n} installments.`);
+    parts = i.amounts.map((x) => Math.round(Number(x) * 100) / 100);
+    const problem = planProblem(Number(i.amount), parts);
+    if (problem) throw new DataError(problem);
+  }
   if (parts.some((p) => p <= 0)) throw new DataError("The amount is too small for that many installments.");
   const rows = await db.insert(
     "salary_advances",

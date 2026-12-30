@@ -250,7 +250,7 @@ export const EXIT_TYPES = opts([
 ]);
 export const EXIT_STATUSES = opts([
   ["submitted", "Submitted"], ["manager_approved", "Manager approved"], ["hr_approved", "HR approved"], ["notice_period", "Notice period"],
-  ["clearance", "Clearance"], ["settlement", "F&F settlement"], ["completed", "Completed"], ["rejected", "Rejected"], ["withdrawn", "Withdrawn"],
+  ["clearance", "Clearance"], ["settlement", "F&F settlement"], ["completed", "Completed"], ["rejected", "Rejected"], ["withdrawn", "Withdrawn"], ["cancelled", "Cancelled"],
 ]);
 export const ANNOUNCEMENT_PRIORITIES = opts([["normal", "Normal"], ["important", "Important"], ["urgent", "Urgent"]]);
 

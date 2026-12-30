@@ -7,7 +7,7 @@
  * The employee's class (Skilled / Semi-skilled / Unskilled) is the employee's skill level.
  */
 import { db, f, DataError } from "@/data";
-import type { BonusClass, BonusRegister, BonusRules, Company, Employee, SkillLevel } from "@/data/types";
+import type { BonusClass, BonusRegister, BonusRules, Company, Employee, Payslip, SkillLevel } from "@/data/types";
 import { type BonusImportParse } from "@/lib/bonus-import";
 import { bonusClassOf, bonusDivisor, fyMonths } from "@/lib/bonus";
 import { bonusRules } from "@/lib/constants";
@@ -56,36 +56,56 @@ export async function loadBonus(company: Company, fy: number): Promise<LoadedBon
     db.list("payslips", { filters: [f.gte("month", start), f.lte("month", end)] }),
   ]);
   const regBy = new Map(regs.rows.map((r) => [r.employee_id, r]));
-  const slipBy = new Map<string, { days: number; final: boolean }>();
-  for (const s of slips.rows) {
-    const final = s.status === "approved" || s.status === "paid";
-    const days = s.calc ? (s.calc.error ? 0 : Number(s.calc.paid_days) || 0) : Number(s.payable_days) || 0;
-    slipBy.set(`${s.employee_id}|${s.month.slice(0, 7)}`, { days, final });
-  }
+  const slipBy = slipDays(slips.rows);
   const people = emps.rows.filter((e) => regBy.has(e.id) || !e.date_of_exit || e.date_of_exit >= start);
-  const rows: BonusEntry[] = people.map((e) => {
-    const reg = regBy.get(e.id) ?? null;
-    const days: Record<string, number> = {};
-    const source: Record<string, BonusDaySource> = {};
-    const payroll: Record<string, number> = {};
-    for (const ym of months) {
-      const slip = slipBy.get(`${e.id}|${ym}`);
-      if (slip) payroll[ym] = slip.days;
-      if (reg && reg.days && ym in reg.days) {
-        days[ym] = Number(reg.days[ym]) || 0;
-        source[ym] = "register";
-      } else if (slip) {
-        days[ym] = slip.days;
-        source[ym] = slip.final ? "payroll" : "draft";
-      } else {
-        days[ym] = 0;
-        source[ym] = "none";
-      }
-    }
-    return { employee: e, reg, cls: bonusClassOf(e.skill_level), days, source, payroll };
-  });
+  const rows: BonusEntry[] = people.map((e) => entryFor(e, regBy.get(e.id) ?? null, slipBy, months));
   const divisors = Object.fromEntries(months.map((ym) => [ym, bonusDivisor(rules, ym, weeklyOffs)]));
   return { fy, months, rules, weeklyOffs, divisors, rows };
+}
+
+/** One employee's row of the Bonus sheet (same sources as loadBonus). */
+export async function loadBonusEntry(company: Company, fy: number, employee: Employee) {
+  const rules = bonusRules(company.settings);
+  const weeklyOffs = company.settings.weekly_offs?.length ? company.settings.weekly_offs : [0];
+  const months = fyMonths(fy);
+  const [regs, slips] = await Promise.all([
+    db.list("bonus_register", { filters: [f.eq("fy_start", fy), f.eq("employee_id", employee.id)] }),
+    db.list("payslips", { filters: [f.eq("employee_id", employee.id), f.gte("month", `${months[0]}-01`), f.lte("month", `${fy + 1}-03-31`)] }),
+  ]);
+  return { fy, months, rules, weeklyOffs, entry: entryFor(employee, regs.rows[0] ?? null, slipDays(slips.rows), months) };
+}
+
+/** Paid days of each payslip by "employee|YYYY-MM". */
+function slipDays(slips: Payslip[]) {
+  const by = new Map<string, { days: number; final: boolean }>();
+  for (const s of slips) {
+    const final = s.status === "approved" || s.status === "paid";
+    const days = s.calc ? (s.calc.error ? 0 : Number(s.calc.paid_days) || 0) : Number(s.payable_days) || 0;
+    by.set(`${s.employee_id}|${s.month.slice(0, 7)}`, { days, final });
+  }
+  return by;
+}
+
+/** A month's days: typed or imported in the register first, else that month's payroll. */
+function entryFor(e: Employee, reg: BonusRegister | null, slipBy: Map<string, { days: number; final: boolean }>, months: string[]): BonusEntry {
+  const days: Record<string, number> = {};
+  const source: Record<string, BonusDaySource> = {};
+  const payroll: Record<string, number> = {};
+  for (const ym of months) {
+    const slip = slipBy.get(`${e.id}|${ym}`);
+    if (slip) payroll[ym] = slip.days;
+    if (reg && reg.days && ym in reg.days) {
+      days[ym] = Number(reg.days[ym]) || 0;
+      source[ym] = "register";
+    } else if (slip) {
+      days[ym] = slip.days;
+      source[ym] = slip.final ? "payroll" : "draft";
+    } else {
+      days[ym] = 0;
+      source[ym] = "none";
+    }
+  }
+  return { employee: e, reg, cls: bonusClassOf(e.skill_level), days, source, payroll };
 }
 
 /* ------------------------------------------------------------------ */

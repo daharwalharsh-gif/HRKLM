@@ -42,8 +42,9 @@ import { useLookups, type Lookups } from "@/hooks/use-lookups";
 import { ACTIVE_STATUSES, EXIT_STATUSES, EXIT_TYPES, labelOf } from "@/lib/constants";
 import { exportExcel } from "@/lib/excel";
 import { addDays, diffDays, fmtDate, fmtDateTime, fmtMoney, todayISO, toISODate } from "@/lib/format";
-import { downloadLetter, exportTablePdf, rs } from "@/lib/pdf";
+import { downloadLetter, downloadSettlementPdf, exportTablePdf } from "@/lib/pdf";
 import {
+  cancelExit,
   completeExit,
   hrApproveExit,
   managerApproveExit,
@@ -102,7 +103,7 @@ function timeline(r: ExitRequest) {
 
 function Timeline({ r }: { r: ExitRequest }) {
   const { steps, current } = timeline(r);
-  const stopped = r.status === "rejected" || r.status === "withdrawn";
+  const stopped = r.status === "rejected" || r.status === "withdrawn" || r.status === "cancelled";
   return (
     <ol className="relative space-y-0">
       {steps.map((s, i) => {
@@ -179,6 +180,39 @@ async function downloadExitLetter(kind: "experience" | "relieving", r: ExitReque
         ];
   const title = kind === "experience" ? "Experience Letter" : "Relieving Letter";
   downloadLetter({ company, title, to: name, body, filename: `${title.replace(/\s+/g, "-")}-${e.employee_code}-${toISODate(new Date())}.pdf` });
+}
+
+/** "4 years 3 months" from joining to the last working day. */
+function serviceText(from: string | null | undefined, to: string | null | undefined) {
+  if (!from || !to || to < from) return "—";
+  const [y1, m1, d1] = from.split("-").map(Number);
+  const [y2, m2, d2] = to.split("-").map(Number);
+  let months = (y2 - y1) * 12 + (m2 - m1) - (d2 < d1 ? 1 : 0);
+  if (months < 0) months = 0;
+  const y = Math.floor(months / 12);
+  const m = months % 12;
+  const parts = [y ? `${y} year${y > 1 ? "s" : ""}` : "", m ? `${m} month${m > 1 ? "s" : ""}` : ""].filter(Boolean);
+  return parts.join(" ") || "Less than a month";
+}
+
+/** Full & final settlement statement (PDF). */
+async function downloadFnF(r: ExitRequest, s: ExitSettlement, company: Company | null, L: Lookups) {
+  const e = await db.get("employees", r.employee_id);
+  if (!e) throw new Error("Employee not found");
+  const lwd = r.status === "completed" ? e.date_of_exit ?? lwdOf(r) : lwdOf(r);
+  const amount = (k: SettlementKey) => Number(s[k]) || 0;
+  downloadSettlementPdf({
+    company,
+    employee: { name: e.full_name, code: e.employee_code, department: L.dept(e.department_id), designation: L.desig(e.designation_id), joined: e.date_of_joining },
+    exit: { type: labelOf(EXIT_TYPES, r.exit_type), resignation_date: r.resignation_date, last_working_day: lwd, reason: r.reason, service: serviceText(e.date_of_joining, lwd) },
+    earnings: SETTLEMENT_FIELDS.filter((x) => !x.deduction).map((x) => [x.label, amount(x.key)]),
+    deductions: SETTLEMENT_FIELDS.filter((x) => x.deduction).map((x) => [x.label, amount(x.key)]),
+    net: Math.round(netOf(s)),
+    note: s.bonus_note,
+    checklist: r.checklist.map((c) => ({ label: c.label, done: c.done, by: c.by, at: c.at })),
+    final: r.status === "completed",
+    filename: `FnF-Statement-${e.employee_code}-${toISODate(new Date())}.pdf`,
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -403,7 +437,9 @@ function ExitAdmin() {
 /* Detail sheet                                                         */
 /* ------------------------------------------------------------------ */
 
-const SETTLEMENT_FIELDS: { key: keyof ExitSettlement; label: string; deduction?: boolean }[] = [
+type SettlementKey = Exclude<keyof ExitSettlement, "bonus_note" | "net_payable">;
+
+const SETTLEMENT_FIELDS: { key: SettlementKey; label: string; deduction?: boolean }[] = [
   { key: "pending_salary", label: "Pending salary" },
   { key: "leave_encashment", label: "Leave encashment" },
   { key: "gratuity", label: "Gratuity" },
@@ -439,18 +475,44 @@ function ExitSheet({ req, onClose }: { req: ExitRequest | null; onClose: () => v
   const toggle = useAction((v: { r: ExitRequest; key: string; done: boolean }) => toggleChecklist(actor, v.r, v.key, v.done), { success: (_, v) => (v.done ? "Marked complete" : "Marked pending") });
   const returnAssets = useAction((id: string) => returnAllAssets(id), { success: (n) => `${n} asset(s) returned to inventory` });
   const complete = useAction((r: ExitRequest) => completeExit(actor, r), { success: "Exit completed – employee deactivated" });
+  const cancel = useAction((v: { r: ExitRequest; reason: string }) => cancelExit(actor, v.r, v.reason), { success: "Exit cancelled – employee is active again" });
 
   useEffect(() => {
     if (req) setLwd(req.last_working_day ?? addDays(req.resignation_date, req.notice_period_days));
   }, [req?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const busy = mgrApprove.isPending || hrApprove.isPending || reject.isPending || complete.isPending;
+  const busy = mgrApprove.isPending || hrApprove.isPending || reject.isPending || complete.isPending || cancel.isPending;
   const allChecked = !!req && req.checklist.every((c) => c.done);
 
   const onReject = async () => {
     if (!req) return;
     const remarks = await confirm({ title: "Reject exit request?", description: "The employee is notified with your remarks.", destructive: true, confirmText: "Reject", withInput: { label: "Remarks", placeholder: "Reason for rejection", required: true } });
     if (typeof remarks === "string" && remarks.trim()) reject.mutate({ r: req, remarks: remarks.trim() });
+  };
+
+  const onCancel = async () => {
+    if (!req) return;
+    const reason = await confirm({
+      title: "Cancel this exit?",
+      description: `The exit stops here and ${L.empName(req.employee_id)} goes back to Active. You can start a new exit for them again. Checklist ticks and the settlement stay on this cancelled request for reference; assets already marked returned stay returned.`,
+      destructive: true,
+      confirmText: "Cancel exit",
+      withInput: { label: "Reason", placeholder: "Why the exit is being cancelled", required: true },
+    });
+    if (typeof reason === "string" && reason.trim()) cancel.mutate({ r: req, reason: reason.trim() });
+  };
+
+  const fnf = async () => {
+    if (!req?.settlement) return;
+    setLetterBusy("fnf");
+    try {
+      await downloadFnF(req, req.settlement, company, L);
+      toast.success("F&F statement downloaded");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setLetterBusy(null);
+    }
   };
 
   const onComplete = async () => {
@@ -487,10 +549,19 @@ function ExitSheet({ req, onClose }: { req: ExitRequest | null; onClose: () => v
                 <StatusBadge status={req.status} label={labelOf(EXIT_STATUSES, req.status)} />
                 <span className="text-xs text-muted-foreground">{labelOf(EXIT_TYPES, req.exit_type)}</span>
               </div>
-              <SheetTitle>{L.empName(req.employee_id)}</SheetTitle>
-              <SheetDescription>
-                {emp?.employee_code} · {L.desig(emp?.designation_id)} · {L.dept(emp?.department_id)}
-              </SheetDescription>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <SheetTitle>{L.empName(req.employee_id)}</SheetTitle>
+                  <SheetDescription>
+                    {emp?.employee_code} · {L.desig(emp?.designation_id)} · {L.dept(emp?.department_id)}
+                  </SheetDescription>
+                </div>
+                {canEdit && isOpen(req) && (
+                  <Button size="sm" variant="outline" className="mr-8 shrink-0 text-red-600 hover:text-red-700" disabled={busy} onClick={onCancel}>
+                    {cancel.isPending ? <Loader2 className="animate-spin" /> : <Ban />} Cancel exit
+                  </Button>
+                )}
+              </div>
             </SheetHeader>
 
             <div className="space-y-5 px-4 pb-6">
@@ -513,9 +584,9 @@ function ExitSheet({ req, onClose }: { req: ExitRequest | null; onClose: () => v
                   </Button>
                 </div>
               )}
-              {(req.status === "rejected" || req.status === "withdrawn") && (
+              {(req.status === "rejected" || req.status === "withdrawn" || req.status === "cancelled") && (
                 <p className="rounded-lg bg-muted px-3 py-2 text-sm">
-                  {req.status === "rejected" ? "Rejected" : "Withdrawn by the employee"}
+                  {req.status === "rejected" ? "Rejected" : req.status === "cancelled" ? "Cancelled by HR" : "Withdrawn by the employee"}
                   {req.remarks ? ` – ${req.remarks}` : ""}
                 </p>
               )}
@@ -631,7 +702,7 @@ function ExitSheet({ req, onClose }: { req: ExitRequest | null; onClose: () => v
               </div>
 
               {/* Settlement */}
-              {(inClearance || req.status === "completed") && <SettlementPanel req={req} editable={canEdit && inClearance} />}
+              {(inClearance || req.status === "completed" || (req.status === "cancelled" && !!req.settlement)) && <SettlementPanel req={req} editable={canEdit && inClearance} />}
 
               {/* Complete */}
               {canEdit && inClearance && (
@@ -650,6 +721,11 @@ function ExitSheet({ req, onClose }: { req: ExitRequest | null; onClose: () => v
                   <p className="mr-auto text-sm">
                     Exit completed {fmtDateTime(req.completed_at)}
                   </p>
+                  {req.settlement && (
+                    <Button size="sm" disabled={!!letterBusy} onClick={fnf}>
+                      {letterBusy === "fnf" ? <Loader2 className="animate-spin" /> : <Download />} F&F statement (PDF)
+                    </Button>
+                  )}
                   <Button size="sm" variant="outline" disabled={!!letterBusy} onClick={() => letter("experience")}>
                     {letterBusy === "experience" ? <Loader2 className="animate-spin" /> : <FileText />} Experience letter
                   </Button>
@@ -702,11 +778,13 @@ function SettlementPanel({ req, editable }: { req: ExitRequest; editable: boolea
   const [interview, setInterview] = useState(req.exit_interview ?? "");
   const [calc, setCalc] = useState(false);
   const save = useAction((v: { s: ExitSettlement; i: string | null }) => saveSettlement(req, v.s, v.i), { success: "Settlement saved" });
+  const [pdfBusy, setPdfBusy] = useState(false);
 
   const suggest = async () => {
     setCalc(true);
     try {
-      setS(await suggestSettlement(req));
+      if (!company) throw new Error("Company not loaded");
+      setS(await suggestSettlement(req, company));
     } catch (e) {
       toast.error(`Couldn't calculate: ${(e as Error).message}`);
       setS((x) => x ?? { pending_salary: 0, leave_encashment: 0, gratuity: 0, bonus: 0, other_earnings: 0, notice_recovery: 0, other_deductions: 0, net_payable: 0 });
@@ -724,17 +802,16 @@ function SettlementPanel({ req, editable }: { req: ExitRequest; editable: boolea
   const net = s ? netOf(s) : 0;
   const dirty = JSON.stringify(s) !== JSON.stringify(req.settlement) || interview !== (req.exit_interview ?? "");
 
-  const statement = () => {
-    if (!s) return;
-    const e = L.emp(req.employee_id);
-    exportTablePdf({
-      filename: `FnF-${e?.employee_code ?? req.employee_id}`,
-      title: "Full & Final Settlement",
-      subtitle: `${L.empName(req.employee_id)} (${e?.employee_code ?? ""}) · Last working day ${fmtDate(lwdOf(req))}`,
-      company,
-      columns: ["Component", "Type", "Amount"],
-      rows: [...SETTLEMENT_FIELDS.map((x) => [x.label, x.deduction ? "Deduction" : "Earning", rs(Number(s[x.key]) || 0)]), ["Net payable", "", rs(net)]],
-    });
+  const statement = async () => {
+    if (!req.settlement) return;
+    setPdfBusy(true);
+    try {
+      await downloadFnF(req, req.settlement, company, L);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setPdfBusy(false);
+    }
   };
 
   return (
@@ -749,8 +826,8 @@ function SettlementPanel({ req, editable }: { req: ExitRequest; editable: boolea
             </Button>
           )}
           {req.settlement && (
-            <Button size="sm" variant="outline" onClick={statement}>
-              <Download /> Statement
+            <Button size="sm" variant="outline" disabled={pdfBusy} onClick={statement}>
+              {pdfBusy ? <Loader2 className="animate-spin" /> : <Download />} {req.status === "completed" ? "F&F statement (PDF)" : "Draft statement (PDF)"}
             </Button>
           )}
         </div>
@@ -780,6 +857,7 @@ function SettlementPanel({ req, editable }: { req: ExitRequest; editable: boolea
               <p className={cn("text-2xl font-semibold tabular", net < 0 && "text-red-600")}>{fmtMoney(net)}</p>
             </div>
           </div>
+          {s.bonus_note && <p className="rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">{s.bonus_note}</p>}
           <Field label="Exit interview notes">
             <Textarea rows={3} value={interview} disabled={!editable} onChange={(e) => setInterview(e.target.value)} placeholder="Reason for leaving, feedback on manager / role / pay, would rehire…" />
           </Field>
