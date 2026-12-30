@@ -115,3 +115,55 @@ test("salary sheet payroll, live CTC and bonus", async ({ page }) => {
 
   expect(errors, errors.join("\n")).toEqual([]);
 });
+
+test("payroll for one employee feeds the bonus sheet", async ({ page }) => {
+  const errors = watchErrors(page);
+  await resetDemo(page);
+  await login(page, "director@klm.demo");
+  const now = new Date();
+  const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const mon = `${now.toLocaleString("en-US", { month: "short" })} ${now.getFullYear()}`;
+  const who = "Vikas Tyagi"; // not the signed-in director: an own draft payslip is hidden until approved
+
+  await page.goto("/payroll");
+  await page.getByRole("button", { name: /New payroll run/ }).first().click();
+  await page.getByLabel(/Payroll month/).fill(ym);
+  await page.getByRole("button", { name: "Create run" }).click();
+  await expect(page).toHaveURL(/\/payroll\/[^/]+$/);
+  await settle(page);
+
+  // One employee, without locking the month.
+  await page.getByRole("button", { name: /Process one employee/ }).click();
+  const dlg = page.getByRole("dialog");
+  await dlg.getByRole("combobox").click();
+  await page.getByPlaceholder("Search name or ID…").fill(who);
+  await page.getByRole("option", { name: new RegExp(who) }).first().click();
+  await page.screenshot({ path: `${SHOTS}/payroll_one_employee.png` });
+  await dlg.getByRole("button", { name: /^Process payroll$/ }).click();
+  const toast = page.getByText(new RegExp(`Payroll processed for ${who} \\(.+\\) · [\\d.]+ paid day`));
+  await expect(toast).toBeVisible();
+  const days = Number(((await toast.textContent()) ?? "").match(/· ([\d.]+) paid day/)![1]);
+  await expect(page.getByText(/^Payslip for /)).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // The run stays a draft with that one payslip: approving the month still needs the full process.
+  await expect(page.getByText("Attendance not locked")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Approve/ })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Payslips" }).click();
+  await expect(page.locator("table tbody tr")).toHaveCount(1);
+  await page.getByRole("button", { name: "Payslip actions" }).click();
+  await page.getByRole("menuitem", { name: /Recalculate this employee/ }).click();
+  await expect(page.getByText(new RegExp(`Payroll processed for ${who}`)).first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("table tbody tr")).toHaveCount(1);
+
+  // Its paid days are that month's days on the bonus sheet.
+  await page.goto("/bonus");
+  await settle(page);
+  const cell = page.getByLabel(`${mon} days for ${who}`);
+  await expect(cell).toHaveValue(String(days));
+  await expect(cell.locator("xpath=ancestor::td[1]")).toHaveAttribute("title", "Payroll not yet approved");
+  await page.screenshot({ path: `${SHOTS}/bonus_from_one_payroll.png` });
+
+  expect(errors, errors.join("\n")).toEqual([]);
+});

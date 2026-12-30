@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import {
   ArrowLeft, BadgeCheck, Banknote, Calculator, CalendarCheck2, Check, CircleDollarSign, Download, Eye, FileDown, Landmark, Lock, LockOpen,
-  MoreHorizontal, Pencil, Plus, ReceiptIndianRupee, Trash2, UserMinus, Users, Wallet, X,
+  MoreHorizontal, Pencil, Plus, ReceiptIndianRupee, Trash2, UserCheck, UserMinus, Users, Wallet, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useConfirm } from "@/components/common/confirm";
 import { DataTable, type Column } from "@/components/common/data-table";
 import { EmployeeAvatar, EmployeeCell } from "@/components/common/employee";
-import { Field, SearchInput, SelectField } from "@/components/common/form";
+import { EmployeePicker, Field, SearchInput, SelectField } from "@/components/common/form";
 import { EmptyState, ErrorState, LoadingState, PageHeader, Section, StatCard } from "@/components/common/page";
 import { StatusBadge } from "@/components/common/status-badge";
 import { db, f } from "@/data";
@@ -25,10 +25,10 @@ import { useAction, useRow, useRows } from "@/hooks/use-data";
 import { useLookups, type Lookups } from "@/hooks/use-lookups";
 import { PAYROLL_STATUSES, labelOf, payrollMethod, sheetRules } from "@/lib/constants";
 import { exportExcel } from "@/lib/excel";
-import { amountInWords, fmtDateTime, fmtMoney, fmtMonth, fmtNumber } from "@/lib/format";
+import { amountInWords, fmtDateTime, fmtMoney, fmtMonth, fmtNumber, monthEnd } from "@/lib/format";
 import { downloadPayslip, exportTablePdf, rs } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
-import { adjustPayslip, approveRun, deleteRun, lockAttendance, markPaid, processRun, unlockAttendance, type ProcessResult } from "@/services/payroll";
+import { adjustPayslip, approveRun, deleteRun, lockAttendance, markPaid, processEmployee, processRun, unlockAttendance, type ProcessResult } from "@/services/payroll";
 import { CalcSteps, SalarySheet, SheetRulesCard, previewRow } from "./salary-sheet";
 
 /* ------------------------------------------------------------------ */
@@ -329,6 +329,8 @@ export function PayrollRunPage() {
   const [tab, setTab] = useState<string | null>(null);
   const [result, setResult] = useState<ProcessResult | null>(null);
   const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
+  const [oneOpen, setOneOpen] = useState(false);
+  const [oneEmp, setOneEmp] = useState<string | null>(null);
 
   const lockA = useAction((r: Payroll) => lockAttendance(r), { success: "Attendance locked for payroll" });
   const unlockA = useAction((r: Payroll) => unlockAttendance(r), { success: "Attendance unlocked" });
@@ -336,6 +338,14 @@ export function PayrollRunPage() {
   const approveA = useAction((r: Payroll) => approveRun(actor, r), { success: "Payroll approved – payslips published to employees" });
   const paidA = useAction((r: Payroll) => markPaid(r), { success: "Payroll marked as paid" });
   const deleteA = useAction((r: Payroll) => deleteRun(r), { success: "Payroll run deleted", onSuccess: () => nav("/payroll") });
+  const oneA = useAction((x: { r: Payroll; id: string }) => processEmployee(actor, x.r, x.id), {
+    success: (r) => `Payroll processed for ${r.employee.full_name} (${r.employee.employee_code}) · ${fmtNumber(r.slip.payable_days)} paid day(s)`,
+    onSuccess: (r) => {
+      setOneOpen(false);
+      setOneEmp(null);
+      setView(r.slip);
+    },
+  });
 
   const slips = slipsQ.rows;
   const filtered = useMemo(() => {
@@ -370,7 +380,9 @@ export function PayrollRunPage() {
   const sheetMode = payrollMethod(company?.settings) === "sheet";
   // Runs paid before the salary sheet (payslips without its calculation) open on the payslips.
   const shownTab = tab ?? (sheetMode && (editable || slips.some((s) => s.calc)) ? "sheet" : "slips");
-  const busy = lockA.isPending || unlockA.isPending || processA.isPending || approveA.isPending || paidA.isPending || deleteA.isPending;
+  const busy = lockA.isPending || unlockA.isPending || processA.isPending || approveA.isPending || paidA.isPending || deleteA.isPending || oneA.isPending;
+  const monthLast = monthEnd(run.month);
+  const oneHasSlip = !!oneEmp && slips.some((s) => s.employee_id === oneEmp);
   const monthName = fmtMonth(run.month, true);
   const lopTotal = slips.reduce((a, s) => a + Number(s.lop_days || 0), 0);
 
@@ -543,6 +555,11 @@ export function PayrollRunPage() {
             <DropdownMenuItem onClick={() => download(s)}>
               <FileDown /> Download PDF
             </DropdownMenuItem>
+            {editable && can("payroll", "edit") && (
+              <DropdownMenuItem onClick={() => oneA.mutate({ r: run, id: s.employee_id })} disabled={busy}>
+                <Calculator /> Recalculate this employee
+              </DropdownMenuItem>
+            )}
             {editable && !sheetMode && can("payroll", "edit") && (
               <DropdownMenuItem onClick={() => setAdjust(s)}>
                 <Pencil /> Adjust earnings / deductions
@@ -577,6 +594,11 @@ export function PayrollRunPage() {
         }
         actions={
           <>
+            {editable && can("payroll", "edit") && (
+              <ActionButton variant="outline" onClick={() => setOneOpen(true)} disabled={busy}>
+                <UserCheck /> Process one employee
+              </ActionButton>
+            )}
             {editable && can("payroll", "edit") && !run.attendance_locked && (
               <ActionButton onClick={doLock} disabled={busy}>
                 <Lock /> Lock attendance
@@ -642,7 +664,7 @@ export function PayrollRunPage() {
       <Section className="mb-6" title="Workflow progress" description="Attendance Lock → Fetch Employee Salary → Payable Days → Allowances → Deductions → Approval → Payslip">
         <PayrollPipeline run={run} />
         {run.status === "draft" && !run.attendance_locked && (
-          <p className="mt-3 text-sm text-muted-foreground">Next: lock attendance for {monthName} so payable days are final, then process payroll.</p>
+          <p className="mt-3 text-sm text-muted-foreground">Next: lock attendance for {monthName} so payable days are final, then process payroll. To pay a single employee now, use Process one employee.</p>
         )}
         {run.status === "draft" && run.attendance_locked && <p className="mt-3 text-sm text-muted-foreground">Next: process payroll to calculate payable days, allowances and deductions for every active employee.</p>}
         {run.status === "processed" && (
@@ -710,7 +732,7 @@ export function PayrollRunPage() {
               ? { title: "No payslips match the filters" }
               : {
                   title: "No payslips yet",
-                  description: run.attendance_locked ? "Process payroll to generate payslips for all active employees." : "Lock attendance, then process payroll to generate payslips.",
+                  description: run.attendance_locked ? "Process payroll to generate payslips for all active employees, or process one employee." : "Lock attendance, then process payroll to generate payslips — or process one employee now.",
                   icon: ReceiptIndianRupee,
                 }
           }
@@ -770,6 +792,37 @@ export function PayrollRunPage() {
       </Sheet>
 
       <AdjustDialog run={run} slip={adjust} onClose={() => setAdjust(null)} />
+
+      <Dialog open={oneOpen} onOpenChange={(o) => !oneA.isPending && setOneOpen(o)}>
+        <DialogContent className="sm:max-w-md">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (oneEmp) oneA.mutate({ r: run, id: oneEmp });
+            }}
+          >
+            <DialogHeader className="mb-4">
+              <DialogTitle>Process one employee</DialogTitle>
+              <DialogDescription>
+                Calculates {monthName} payroll for a single employee from their attendance and salary now. The rest of the month is not locked or changed, and their paid days show in the Bonus sheet for {monthName}.
+              </DialogDescription>
+            </DialogHeader>
+            <Field label="Employee" required>
+              <EmployeePicker value={oneEmp} onChange={setOneEmp} placeholder="Choose an employee" filter={(e) => e.status !== "inactive" && (e.date_of_joining ?? "") <= monthLast} />
+            </Field>
+            {oneHasSlip && <p className="mt-2 text-xs text-muted-foreground">This employee already has a payslip in this run: it is recalculated, keeping typed inputs and adjustments.</p>}
+            <p className="mt-3 text-xs text-muted-foreground">To approve and publish payslips, lock attendance and process the whole month.</p>
+            <DialogFooter className="mt-6">
+              <Button type="button" variant="outline" onClick={() => setOneOpen(false)} disabled={oneA.isPending}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={!oneEmp || oneA.isPending}>
+                {oneA.isPending ? <Calculator className="animate-pulse" /> : <Calculator />} {oneHasSlip ? "Recalculate" : "Process payroll"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!result} onOpenChange={(o) => !o && setResult(null)}>
         <DialogContent>

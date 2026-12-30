@@ -812,7 +812,7 @@ export function PayrollPage() {
           >
             <DialogHeader className="mb-4">
               <DialogTitle>New payroll run</DialogTitle>
-              <DialogDescription>Choose the salary month. You'll lock attendance and process payroll on the next screen.</DialogDescription>
+              <DialogDescription>Choose the salary month. On the next screen you lock attendance and process payroll for everyone, or process one employee.</DialogDescription>
             </DialogHeader>
             <Field label="Payroll month" required htmlFor="run-month">
               <Input id="run-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} required />

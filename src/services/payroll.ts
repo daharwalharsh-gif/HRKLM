@@ -122,7 +122,10 @@ export type SheetInputs = Pick<PayslipCalc, "working_days" | "el" | "cl" | "holi
 /** Working days, EL and CL: the EL register month when there is one, else attendance and approved leave. */
 function autoDays(actor: Actor, ctx: RunContext, e: Employee, offs: number[]): { working_days: number; el: number; cl: number; source: "el_register" | "attendance" } {
   const reg = ctx.register.get(e.id);
-  if (reg) return { working_days: Number(reg.worked_days) || 0, el: Number(reg.used_el) || 0, cl: Number(reg.used_cl) || 0, source: "el_register" };
+  // A month imported empty (the sheet's month not filled in yet) gives way to attendance when there is some.
+  const emptyImport =
+    reg?.source === "import" && !Number(reg.worked_days) && !Number(reg.used_el) && !Number(reg.used_cl) && !Number(reg.paid_days) && (ctx.attendance.get(e.id)?.length ?? 0) > 0;
+  if (reg && !emptyImport) return { working_days: Number(reg.worked_days) || 0, el: Number(reg.used_el) || 0, cl: Number(reg.used_cl) || 0, source: "el_register" };
   const end = monthEnd(ctx.run.month);
   const summary = summarizeMonth({
     month: ctx.run.month,
@@ -366,6 +369,39 @@ export async function processRun(actor: Actor, run: Payroll): Promise<ProcessRes
   await db.update("payroll", run.id, { status: "processed", processed_at: new Date().toISOString() });
   const updated = await refreshTotals(run);
   return { run: updated, processed: slips.length, skipped };
+}
+
+export interface ProcessOneResult {
+  run: Payroll;
+  slip: Payslip;
+  employee: Employee;
+}
+
+/**
+ * Process the payroll of one employee in a month's run, without locking the whole month:
+ * their payslip is calculated (or recalculated) from current attendance and salary and the
+ * other payslips are left as they are. The run keeps its status, so approving the month still
+ * needs the full Lock → Process. The paid days reach that month of the bonus sheet.
+ */
+export async function processEmployee(actor: Actor, run: Payroll, employeeId: string): Promise<ProcessOneResult> {
+  if (run.status === "approved" || run.status === "paid") throw new DataError("Approved payroll cannot be re-processed.");
+  const ctx = await loadContext(actor, run, employeeId);
+  const e = ctx.employees[0];
+  if (!e) {
+    const emp = await db.get("employees", employeeId);
+    if (!emp) throw new DataError("Employee not found.");
+    throw new DataError(`${emp.full_name} (${emp.employee_code}) was not employed in ${fmtMonth(run.month, true)} or is inactive.`);
+  }
+  const { rows: existing } = await db.list("payslips", { filters: [f.eq("payroll_id", run.id), f.eq("employee_id", e.id)] });
+  const prev = existing[0] ?? null;
+  const extras = prev ? [...prev.earnings.filter(isExtra), ...prev.deductions.filter(isExtra)] : [];
+  const s = computeOne(actor, ctx, e, extras, prev?.calc ?? null);
+  if (!s) throw new DataError(`${e.full_name} (${e.employee_code}) has no salary structure. Set one in Payroll → Salary structures first.`);
+  const slip = prev ? await db.update("payslips", prev.id, { ...s, status: prev.status }) : (await db.insert("payslips", [s]))[0];
+  const r = ctx.reimbursements.get(e.id);
+  if (r) for (const id of r.ids) await db.update("expenses", id, { payroll_id: run.id });
+  const updated = await refreshTotals(run);
+  return { run: updated, slip, employee: e };
 }
 
 /** Manual adjustments on one payslip (incentive, piece-rate production, advance recovery…). */
