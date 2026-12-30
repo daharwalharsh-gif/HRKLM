@@ -33,6 +33,7 @@ export const LOCAL_TABLES: TableName[] = [
   "companies", "branches", "departments", "designations", "shifts", "roles", "permissions", "users", "employees", "employee_financials",
   "salary_structures", "attendance", "leave_types", "leave_balances", "leave_requests", "leave_register", "holidays", "salary_components", "payroll", "payslips",
   "documents", "performance", "tasks", "expenses", "assets", "helpdesk_tickets", "exit_requests", "workflows", "notifications", "audit_logs", "announcements", "bonus_register",
+  "salary_advances",
 ];
 
 /** Pseudo-table name the engine uses when it changes a login credential. */

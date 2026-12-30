@@ -574,7 +574,7 @@ function NumberField({ label, value, onChange, suffix, disabled, step, hint }: {
   return (
     <Field label={label} hint={hint}>
       <div className="relative">
-        <Input type="number" step={step ?? "any"} value={Number.isFinite(value) ? value : ""} onChange={(e) => onChange(e.target.value === "" ? 0 : Number(e.target.value))} disabled={disabled} className={cn(suffix && "pr-10")} />
+        <Input type="number" aria-label={label} step={step ?? "any"} value={Number.isFinite(value) ? value : ""} onChange={(e) => onChange(e.target.value === "" ? 0 : Number(e.target.value))} disabled={disabled} className={cn(suffix && "pr-10")} />
         {suffix && <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground">{suffix}</span>}
       </div>
     </Field>
@@ -753,10 +753,19 @@ function AttendanceTab() {
             })}
           </div>
         </Field>
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <NumberField label="Late-mark grace" suffix="min" value={a.grace_minutes} onChange={(n) => setA("grace_minutes", n)} disabled={!editable} />
           <NumberField label="Half-day minimum" suffix="hrs" value={a.half_day_hours} onChange={(n) => setA("half_day_hours", n)} disabled={!editable} />
           <NumberField label="Full-day minimum" suffix="hrs" value={a.full_day_hours} onChange={(n) => setA("full_day_hours", n)} disabled={!editable} />
+          <NumberField
+            label="Late marks for a ½-day cut"
+            suffix="late"
+            step={1}
+            value={a.late_marks_per_half_day ?? 0}
+            onChange={(n) => setA("late_marks_per_half_day", Math.max(0, Math.floor(n || 0)))}
+            disabled={!editable}
+            hint="Every N late marks in a month cut ½ day of pay (4: 4 late = ½ day, 8 = 1 day, 12 = 1½ …). 0 = off. Late = after the shift's start + grace."
+          />
         </div>
         <div className="grid gap-3 lg:grid-cols-2">
           <ToggleRow label="Allow web check-in / check-out" hint="Employees mark attendance from the portal" checked={a.allow_web_checkin} onChange={(v) => setA("allow_web_checkin", v)} disabled={!editable} />

@@ -101,6 +101,7 @@ function useMonthSummary(emp: Employee, month: string) {
       paidLeave: new Map(q.data.leaves.map((l) => [l.id, L.leaveType(l.leave_type_id)?.is_paid ?? true])),
       asOf: todayISO(),
       unmarkedAs: company.settings.attendance.unmarked_as,
+      lateMarksPerHalfDay: company.settings.attendance.late_marks_per_half_day,
     });
   }, [q.data, from, emp, L, company.settings]);
   return { ...q, summary, records: q.data?.records ?? [] };

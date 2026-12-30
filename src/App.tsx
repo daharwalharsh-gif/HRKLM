@@ -25,6 +25,7 @@ const Shifts = page(() => import("@/pages/shifts/shifts"), "ShiftsPage");
 const Payroll = page(() => import("@/pages/payroll/payroll"), "PayrollPage");
 const PayrollRun = page(() => import("@/pages/payroll/payroll-run"), "PayrollRunPage");
 const Bonus = page(() => import("@/pages/payroll/bonus"), "BonusPage");
+const Advances = page(() => import("@/pages/payroll/advances"), "AdvancesPage");
 const MyPayslips = page(() => import("@/pages/payroll/my-payslips"), "MyPayslipsPage");
 const Performance = page(() => import("@/pages/performance/performance"), "PerformancePage");
 const MyPerformance = page(() => import("@/pages/performance/performance"), "MyPerformancePage");
@@ -72,6 +73,7 @@ export default function App() {
           <Route path="shifts" element={guard("shifts", <Shifts />)} />
           <Route path="payroll" element={guard("payroll", <Payroll />)} />
           <Route path="payroll/:id" element={guard("payroll", <PayrollRun />)} />
+          <Route path="advances" element={guard("payroll", <Advances />)} />
           <Route path="bonus" element={guard("payroll", <Bonus />)} />
           <Route path="performance" element={<Performance />} />
           <Route path="tasks" element={<Tasks />} />

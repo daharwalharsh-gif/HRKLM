@@ -110,7 +110,10 @@ export interface MonthSummary {
   week_offs: number;
   not_employed: number;
   upcoming: number;
+  /** Late marks: present days that started after the shift's grace (a half day is not a late mark). */
   late_count: number;
+  /** Days cut for late marks: ½ day for every `lateMarksPerHalfDay` marks (already out of payable days). */
+  late_cut: number;
   work_minutes: number;
   overtime_minutes: number;
   payable_days: number;
@@ -131,7 +134,12 @@ export interface SummaryInput {
   /** Days after this date are "upcoming" (default: today). */
   asOf: string;
   unmarkedAs?: "absent" | "present";
+  /** settings.attendance.late_marks_per_half_day: every N late marks cut ½ day (0 or missing: no cut). */
+  lateMarksPerHalfDay?: number;
 }
+
+/** Days cut for late marks: 4 marks → ½ day, 8 → 1, 12 → 1½ … (every `per` marks cut ½ day). */
+export const lateCut = (marks: number, per: number | null | undefined) => (per && per > 0 ? Math.floor(marks / per) * 0.5 : 0);
 
 export function summarizeMonth(input: SummaryInput): MonthSummary {
   const start = monthStart(input.month);
@@ -150,6 +158,7 @@ export function summarizeMonth(input: SummaryInput): MonthSummary {
     not_employed: 0,
     upcoming: 0,
     late_count: 0,
+    late_cut: 0,
     work_minutes: 0,
     overtime_minutes: 0,
     payable_days: 0,
@@ -173,7 +182,7 @@ export function summarizeMonth(input: SummaryInput): MonthSummary {
 
     s.days[d] = status;
     if (rec) {
-      if ((rec.late_minutes ?? 0) > 0) s.late_count++;
+      if ((rec.late_minutes ?? 0) > 0 && rec.status === "present") s.late_count++;
       s.work_minutes += rec.work_minutes ?? 0;
       s.overtime_minutes += rec.overtime_minutes ?? 0;
     }
@@ -210,8 +219,9 @@ export function summarizeMonth(input: SummaryInput): MonthSummary {
         break;
     }
   }
-  s.payable_days = s.present + s.half_days * 0.5 + s.paid_leave + s.holidays + s.week_offs;
-  s.lop_days = s.absent + s.half_days * 0.5 + s.unpaid_leave;
+  s.late_cut = Math.min(lateCut(s.late_count, input.lateMarksPerHalfDay), s.present);
+  s.payable_days = s.present + s.half_days * 0.5 + s.paid_leave + s.holidays + s.week_offs - s.late_cut;
+  s.lop_days = s.absent + s.half_days * 0.5 + s.unpaid_leave + s.late_cut;
   return s;
 }
 

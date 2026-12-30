@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Shift } from "@/data/types";
 import { DEFAULT_COMPANY_SETTINGS } from "./constants";
-import { attendanceRate, computeWork, countLeaveDays, emptyTally, halfDayByPunch, halfDayRemark, halfDayWindowsLabel, missedPunch, reportCell, summarizeMonth, tallyDay, weekStart, weeklyOffsFor } from "./attendance";
+import { attendanceRate, computeWork, countLeaveDays, emptyTally, halfDayByPunch, halfDayRemark, halfDayWindowsLabel, lateCut, missedPunch, reportCell, summarizeMonth, tallyDay, weekStart, weeklyOffsFor } from "./attendance";
 
 const settings = DEFAULT_COMPANY_SETTINGS;
 const shift = {
@@ -173,5 +173,30 @@ describe("missed punch", () => {
     expect(missedPunch(rec("present", null, null), "2026-12-28")).toBeNull();
     expect(missedPunch(rec("absent", "2026-12-01T09:00:00", null), "2026-12-28")).toBeNull();
     expect(missedPunch(rec("present", "2026-12-28T09:00:00", null, "2026-12-28"), "2026-12-28")).toBeNull();
+  });
+});
+
+describe("late marks cut half days", () => {
+  it("cuts ½ day for every N late marks", () => {
+    expect([0, 3, 4, 7, 8, 11, 12, 16, 17].map((n) => lateCut(n, 4))).toEqual([0, 0, 0.5, 0.5, 1, 1, 1.5, 2, 2]);
+    expect(lateCut(9, 0)).toBe(0);
+    expect(lateCut(9, undefined)).toBe(0);
+  });
+  it("counts only present days that started late and takes the cut out of payable days", () => {
+    const recs = Array.from({ length: 10 }, (_, i) => ({
+      date: `2026-12-${String(i + 1).padStart(2, "0")}`,
+      status: (i === 9 ? "half_day" : "present") as "present" | "half_day",
+      leave_request_id: null,
+      late_minutes: i < 5 || i === 9 ? 20 : 0,
+      work_minutes: 480,
+      overtime_minutes: 0,
+    }));
+    const base = { month: "2026-12-01", dateOfJoining: "2020-01-01", records: recs, holidays: new Set<string>(), weeklyOffs: [0], asOf: "2026-12-10" };
+    const off = summarizeMonth(base);
+    const on = summarizeMonth({ ...base, lateMarksPerHalfDay: 4 });
+    expect(on.late_count).toBe(5); // the late half day is not a late mark
+    expect(on.late_cut).toBe(0.5);
+    expect(on.payable_days).toBe(off.payable_days - 0.5);
+    expect(on.lop_days).toBe(off.lop_days + 0.5);
   });
 });

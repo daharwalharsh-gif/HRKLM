@@ -55,6 +55,8 @@ interface RunContext {
   deptName: Map<string, string>;
   /** leave request id → leave type code (EL / CL / …). */
   leaveCode: Map<string, string>;
+  /** Advance Pay to recover this month, by employee. */
+  advances: Map<string, number>;
 }
 
 async function loadContext(actor: Actor, run: Payroll, onlyEmployeeId?: string): Promise<RunContext> {
@@ -64,7 +66,7 @@ async function loadContext(actor: Actor, run: Payroll, onlyEmployeeId?: string):
   const empFilters = onlyEmployeeId ? [f.eq("id", onlyEmployeeId)] : [];
   const sheet = payrollMethod(actor.company.settings) === "sheet";
   const ym = start.slice(0, 7).split("-").map(Number);
-  const [emps, structs, att, hol, leaves, types, shifts, comps, exps, reg, fins, depts] = await Promise.all([
+  const [emps, structs, att, hol, leaves, types, shifts, comps, exps, reg, fins, depts, advs] = await Promise.all([
     db.list("employees", { filters: [...empFilters, f.lte("date_of_joining", end)] }),
     db.list("salary_structures", { filters: [f.eq("is_current", true), ...(onlyEmployeeId ? [f.eq("employee_id", onlyEmployeeId)] : [])] }),
     db.list("attendance", { filters: [f.gte("date", start), f.lte("date", end), ...(onlyEmployeeId ? [f.eq("employee_id", onlyEmployeeId)] : [])] }),
@@ -77,6 +79,7 @@ async function loadContext(actor: Actor, run: Payroll, onlyEmployeeId?: string):
     sheet ? db.list("leave_register", { filters: [f.eq("year", ym[0]), f.eq("month", ym[1]), ...(onlyEmployeeId ? [f.eq("employee_id", onlyEmployeeId)] : [])] }) : Promise.resolve({ rows: [] as LeaveRegister[], count: 0 }),
     sheet ? db.list("employee_financials", { filters: onlyEmployeeId ? [f.eq("employee_id", onlyEmployeeId)] : [] }) : Promise.resolve({ rows: [] as EmployeeFinancials[], count: 0 }),
     db.list("departments"),
+    db.list("salary_advances", { filters: [f.eq("deduct_month", start), ...(onlyEmployeeId ? [f.eq("employee_id", onlyEmployeeId)] : [])] }),
   ]);
   const employees = emps.rows.filter((e) => !(e.date_of_exit && e.date_of_exit < start) && !["inactive"].includes(e.status));
   const structures = new Map(structs.rows.map((s) => [s.employee_id, s]));
@@ -95,6 +98,8 @@ async function loadContext(actor: Actor, run: Payroll, onlyEmployeeId?: string):
     r.ids.push(x.id);
     reimbursements.set(x.employee_id, r);
   }
+  const advances = new Map<string, number>();
+  for (const a of advs.rows) advances.set(a.employee_id, (advances.get(a.employee_id) ?? 0) + (Number(a.amount) || 0));
   return {
     run,
     employees,
@@ -109,6 +114,7 @@ async function loadContext(actor: Actor, run: Payroll, onlyEmployeeId?: string):
     financials: new Map(fins.rows.map((x) => [x.employee_id, x])),
     deptName: new Map(depts.rows.map((d) => [d.id, d.name])),
     leaveCode: new Map(leaves.rows.map((l) => [l.id, typeCode.get(l.leave_type_id) ?? ""])),
+    advances,
   };
 }
 
@@ -120,12 +126,12 @@ async function loadContext(actor: Actor, run: Payroll, onlyEmployeeId?: string):
 export type SheetInputs = Pick<PayslipCalc, "working_days" | "el" | "cl" | "holidays" | "advance" | "arrear" | "earn_wages" | "days_source" | "epf_override" | "esi_override">;
 
 /** Working days, EL and CL: the EL register month when there is one, else attendance and approved leave. */
-function autoDays(actor: Actor, ctx: RunContext, e: Employee, offs: number[]): { working_days: number; el: number; cl: number; source: "el_register" | "attendance" } {
+function autoDays(actor: Actor, ctx: RunContext, e: Employee, offs: number[]): { working_days: number; el: number; cl: number; source: "el_register" | "attendance"; late_marks: number; late_cut: number } {
   const reg = ctx.register.get(e.id);
   // A month imported empty (the sheet's month not filled in yet) gives way to attendance when there is some.
   const emptyImport =
     reg?.source === "import" && !Number(reg.worked_days) && !Number(reg.used_el) && !Number(reg.used_cl) && !Number(reg.paid_days) && (ctx.attendance.get(e.id)?.length ?? 0) > 0;
-  if (reg && !emptyImport) return { working_days: Number(reg.worked_days) || 0, el: Number(reg.used_el) || 0, cl: Number(reg.used_cl) || 0, source: "el_register" };
+  if (reg && !emptyImport) return { working_days: Number(reg.worked_days) || 0, el: Number(reg.used_el) || 0, cl: Number(reg.used_cl) || 0, source: "el_register", late_marks: 0, late_cut: 0 };
   const end = monthEnd(ctx.run.month);
   const summary = summarizeMonth({
     month: ctx.run.month,
@@ -137,6 +143,7 @@ function autoDays(actor: Actor, ctx: RunContext, e: Employee, offs: number[]): {
     paidLeave: ctx.paidLeave,
     asOf: todayISO() < end ? todayISO() : end,
     unmarkedAs: actor.company.settings.attendance.unmarked_as ?? "absent",
+    lateMarksPerHalfDay: actor.company.settings.attendance.late_marks_per_half_day,
   });
   let el = 0;
   let cl = 0;
@@ -147,7 +154,8 @@ function autoDays(actor: Actor, ctx: RunContext, e: Employee, offs: number[]): {
     if (ctx.leaveCode.get(a.leave_request_id) === "EL") el += d;
     else cl += d; // CL and any other paid leave
   }
-  return { working_days: summary.present + summary.half_days * 0.5, el, cl, source: "attendance" };
+  // Late marks cut ½ day for every N (settings.attendance.late_marks_per_half_day).
+  return { working_days: summary.present + summary.half_days * 0.5 - summary.late_cut, el, cl, source: "attendance", late_marks: summary.late_count, late_cut: summary.late_cut };
 }
 
 /** Paid holidays in the month that fall on a working day while the employee was employed. */
@@ -182,6 +190,10 @@ function computeSheetSlip(actor: Actor, ctx: RunContext, e: Employee, prev: Pays
     epf_override: pick("epf_override", null),
     esi_override: pick("esi_override", null),
   };
+  // Advance Pay recorded for this month comes on top of an advance typed or imported on the sheet.
+  const advancePaid = ctx.advances.get(e.id) ?? 0;
+  const advance = inputs.advance + advancePaid;
+  const late = manual ? { late_marks: 0, late_cut: 0 } : { late_marks: auto.late_marks, late_cut: auto.late_cut };
   const fin = ctx.financials.get(e.id);
   const kind = e.salary_type === "piece_rate" ? "piece_rate" : "monthly";
   const department = e.department_id ? ctx.deptName.get(e.department_id) ?? null : null;
@@ -198,7 +210,7 @@ function computeSheetSlip(actor: Actor, ctx: RunContext, e: Employee, prev: Pays
       el: inputs.el,
       cl: inputs.cl,
       holidays: inputs.holidays,
-      advance: inputs.advance,
+      advance,
       arrear: inputs.arrear,
       uan: fin?.uan_number ?? null,
       esic: fin?.esic_number ?? null,
@@ -209,7 +221,7 @@ function computeSheetSlip(actor: Actor, ctx: RunContext, e: Employee, prev: Pays
   const epf = inputs.epf_override ?? r.epf;
   const esi = inputs.esi_override ?? r.esi;
   const gross = kind === "monthly" ? r.due : r.basic + r.other;
-  const payable = r.error ? 0 : Math.max(gross + inputs.arrear - epf - esi - inputs.advance, 0);
+  const payable = r.error ? 0 : Math.max(gross + inputs.arrear - epf - esi - advance, 0);
   const employerPf = roundNearest((r.pf_salary * rules.employer_pf_rate) / 100);
   const esiApplies = !r.error && !isExempt(fin?.esic_number) && r.basic <= rules.esi_wage_limit && r.basic > 0;
   const employerEsi = esiApplies ? roundUp((r.basic * rules.employer_esi_rate) / 100) : 0;
@@ -227,7 +239,7 @@ function computeSheetSlip(actor: Actor, ctx: RunContext, e: Employee, prev: Pays
   add(earnings, "REIMB", "Expense reimbursement", reimb);
   add(deductions, "EPF", "EPF (employee)", epf);
   add(deductions, "ESI", "ESI (employee)", esi);
-  add(deductions, "ADVANCE", "Advance", inputs.advance);
+  add(deductions, "ADVANCE", "Advance", advance);
 
   const calc: PayslipCalc = {
     method: "sheet",
@@ -237,6 +249,8 @@ function computeSheetSlip(actor: Actor, ctx: RunContext, e: Employee, prev: Pays
     basic_rate: Number(st.basic) || 0,
     hra_rate: Number(st.hra) || 0,
     ...inputs,
+    advance_paid: advancePaid,
+    ...late,
     uan: fin?.uan_number ?? null,
     esic: fin?.esic_number ?? null,
     divisor,
@@ -264,7 +278,7 @@ function computeSheetSlip(actor: Actor, ctx: RunContext, e: Employee, prev: Pays
     earnings,
     deductions,
     gross_earnings: gross + inputs.arrear + reimb,
-    total_deductions: epf + esi + inputs.advance,
+    total_deductions: epf + esi + advance,
     net_pay: payable + reimb,
     employer_pf: employerPf,
     employer_esi: employerEsi,
@@ -290,6 +304,7 @@ function computeOne(actor: Actor, ctx: RunContext, e: Employee, extras: PayLine[
     paidLeave: ctx.paidLeave,
     asOf,
     unmarkedAs: actor.company.settings.attendance.unmarked_as ?? "absent",
+    lateMarksPerHalfDay: actor.company.settings.attendance.late_marks_per_half_day,
   });
   // Days in the future (run processed mid-month) are treated as payable.
   const payable = summary.payable_days + summary.upcoming;
@@ -301,7 +316,10 @@ function computeOne(actor: Actor, ctx: RunContext, e: Employee, extras: PayLine[
     components: ctx.components,
     reimbursements: reimb,
     extraEarnings: extras.filter((l) => l.amount > 0 && l.code.startsWith(EXTRA_PREFIX + "E")),
-    extraDeductions: extras.filter((l) => l.amount > 0 && l.code.startsWith(EXTRA_PREFIX + "D")),
+    extraDeductions: [
+      ...extras.filter((l) => l.amount > 0 && l.code.startsWith(EXTRA_PREFIX + "D")),
+      ...((ctx.advances.get(e.id) ?? 0) > 0 ? [{ code: "ADVANCE", name: "Advance", amount: ctx.advances.get(e.id)! }] : []),
+    ],
   });
   return {
     employee_id: e.id,

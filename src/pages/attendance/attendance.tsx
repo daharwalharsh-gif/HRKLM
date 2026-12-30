@@ -401,6 +401,7 @@ function MonthlyRegister({ canEdit }: { canEdit: boolean }) {
           paidLeave: paid,
           asOf: todayISO(),
           unmarkedAs: company.settings.attendance.unmarked_as ?? "absent",
+          lateMarksPerHalfDay: company.settings.attendance.late_marks_per_half_day,
         }),
       }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -412,7 +413,7 @@ function MonthlyRegister({ canEdit }: { canEdit: boolean }) {
     rows.map(({ e, s }) => {
       const o: Record<string, string | number> = { "Employee ID": e.employee_code, Name: e.full_name, Department: L.dept(e.department_id) };
       for (const d of days) o[d.slice(8)] = code(s.days[d]);
-      Object.assign(o, { P: s.present, HD: s.half_days, A: s.absent, L: s.paid_leave + s.unpaid_leave, Payable: s.payable_days, LOP: s.lop_days, Late: s.late_count, "Missed punch": missedCount(e.id) });
+      Object.assign(o, { P: s.present, HD: s.half_days, A: s.absent, L: s.paid_leave + s.unpaid_leave, Payable: s.payable_days, LOP: s.lop_days, Late: s.late_count, "Late cut": s.late_cut, "Missed punch": missedCount(e.id) });
       return o;
     });
 
@@ -487,8 +488,8 @@ function MonthlyRegister({ canEdit }: { canEdit: boolean }) {
                     </th>
                   );
                 })}
-                {["P", "HD", "A", "L", "Pay", "LOP", "Late", "MP"].map((h) => (
-                  <th key={h} className="min-w-[40px] bg-secondary px-1 text-center font-semibold">{h}</th>
+                {["P", "HD", "A", "L", "Pay", "LOP", "Late", "Cut", "MP"].map((h) => (
+                  <th key={h} className="min-w-[40px] bg-secondary px-1 text-center font-semibold" title={h === "Cut" ? "Days cut for late marks" : h === "MP" ? "Missed punches" : undefined}>{h}</th>
                 ))}
               </tr>
             </thead>
@@ -531,6 +532,7 @@ function MonthlyRegister({ canEdit }: { canEdit: boolean }) {
                   <td className="text-center font-semibold tabular">{s.payable_days}</td>
                   <td className="text-center tabular">{s.lop_days}</td>
                   <td className="text-center text-amber-600 tabular">{s.late_count}</td>
+                  <td className="text-center font-medium text-red-600 tabular">{s.late_cut || ""}</td>
                   <td className="text-center font-medium text-orange-600 tabular">{missedCount(e.id) || ""}</td>
                 </tr>
               ))}

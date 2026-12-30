@@ -728,6 +728,7 @@ function AttendanceReport({ meta }: { meta: ReportMeta }) {
           paidLeave: paid,
           asOf: todayISO(),
           unmarkedAs: company.settings.attendance?.unmarked_as ?? "absent",
+          lateMarksPerHalfDay: company.settings.attendance?.late_marks_per_half_day,
         });
         const leave = s.paid_leave + s.unpaid_leave;
         const working = s.present + s.half_days + s.absent + leave;

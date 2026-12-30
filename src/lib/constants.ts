@@ -271,7 +271,7 @@ export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday",
 export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
   weekly_offs: [0],
   financial_year_start_month: 4,
-  attendance: { grace_minutes: 15, half_day_hours: 4, full_day_hours: 8, allow_web_checkin: true, unmarked_as: "absent" },
+  attendance: { grace_minutes: 15, half_day_hours: 4, full_day_hours: 8, allow_web_checkin: true, unmarked_as: "absent", late_marks_per_half_day: 0 },
   payroll: {
     proration: "calendar_days",
     pf_enabled: true,

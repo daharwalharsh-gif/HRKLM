@@ -38,6 +38,8 @@ export interface CompanySettings {
     allow_web_checkin: boolean;
     /** How payroll treats past working days with no attendance record. */
     unmarked_as: "absent" | "present";
+    /** Every N late marks in a month cut ½ day of pay (4 → 4 late = ½ day, 8 = 1 day …); 0 or missing: off. */
+    late_marks_per_half_day?: number;
   };
   payroll: {
     proration: "calendar_days" | "fixed_26" | "fixed_30";
@@ -405,6 +407,16 @@ export interface LeaveBalance extends EmployeeRow {
  * One month of an employee's EL register (the leave sheet's WD / USED EL / USED CL / Paid Day).
  * A row overrides the figures computed from attendance and approved leave for that month.
  */
+/** Advance pay: money given to an employee ahead of salary, deducted from one month's salary. */
+export interface SalaryAdvance extends EmployeeRow {
+  /** Day the advance was paid. */
+  paid_on: ISODate;
+  amount: number;
+  /** First day of the payroll month whose salary it is deducted from. */
+  deduct_month: ISODate;
+  remarks: string | null;
+}
+
 /** Bonus register: one row per employee and financial year (April–March). */
 export interface BonusRegister extends EmployeeRow {
   /** 2026 = April 2026 – March 2027. */
@@ -512,7 +524,13 @@ export interface PayslipCalc {
   el: number;
   cl: number;
   holidays: number;
+  /** Advance typed or imported on the salary sheet. */
   advance: number;
+  /** Advance Pay recorded for this month (deducted on top of `advance`). */
+  advance_paid?: number;
+  /** Late marks of the month and the days they cut from working days (attendance source only). */
+  late_marks?: number;
+  late_cut?: number;
   arrear: number;
   earn_wages: number | null;
   /** Where working days / EL / CL came from. */
@@ -808,6 +826,7 @@ export interface Tables {
   leave_requests: LeaveRequest;
   leave_register: LeaveRegister;
   bonus_register: BonusRegister;
+  salary_advances: SalaryAdvance;
   holidays: Holiday;
   salary_components: SalaryComponent;
   payroll: Payroll;

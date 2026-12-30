@@ -30,6 +30,8 @@ const DAY_KEYS = ["working_days", "el", "cl", "holidays"] as const;
 /** Recalculate one row from its stored calculation plus unsaved edits (same rules as the server). */
 export function previewRow(calc: PayslipCalc, patch: Patch, rules: ReturnType<typeof sheetRules>) {
   const v = { ...calc, ...patch };
+  // Advance typed on the sheet + Advance Pay recorded for the month.
+  const adv = (Number(v.advance) || 0) + (Number(v.advance_paid) || 0);
   const r = computeSheetPay(
     {
       kind: v.kind,
@@ -42,7 +44,7 @@ export function previewRow(calc: PayslipCalc, patch: Patch, rules: ReturnType<ty
       el: Number(v.el) || 0,
       cl: Number(v.cl) || 0,
       holidays: Number(v.holidays) || 0,
-      advance: Number(v.advance) || 0,
+      advance: adv,
       arrear: Number(v.arrear) || 0,
       uan: v.uan,
       esic: v.esic,
@@ -53,8 +55,8 @@ export function previewRow(calc: PayslipCalc, patch: Patch, rules: ReturnType<ty
   const epf = v.epf_override ?? r.epf;
   const esi = v.esi_override ?? r.esi;
   const gross = v.kind === "monthly" ? r.due : r.basic + r.other;
-  const payable = r.error ? 0 : Math.max(gross + (Number(v.arrear) || 0) - epf - esi - (Number(v.advance) || 0), 0);
-  return { v, r, epf, esi, payable };
+  const payable = r.error ? 0 : Math.max(gross + (Number(v.arrear) || 0) - epf - esi - adv, 0);
+  return { v, r, epf, esi, payable, adv };
 }
 
 
@@ -91,6 +93,8 @@ export function CalcSteps({ steps, result, calc }: { steps: Step[]; result: Shee
         <Badge variant="secondary">÷ {calc.divisor} days</Badge>
         <Badge variant="secondary">{result.rounding === "up" ? "Rounded up" : "Rounded to nearest (Staff)"}</Badge>
         <Badge variant="secondary">Days from {calc.days_source === "el_register" ? "EL register" : calc.days_source === "attendance" ? "attendance" : "manual entry"}</Badge>
+        {!!calc.late_cut && <Badge variant="secondary" className="bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">Late cut −{calc.late_cut} day ({calc.late_marks} late marks)</Badge>}
+        {!!calc.advance_paid && <Badge variant="secondary" className="bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">Advance Pay {fmtMoney(calc.advance_paid)}</Badge>}
       </div>
       <ol className="divide-y rounded-lg border">
         {steps.map((s, i) => (
@@ -202,7 +206,7 @@ export function SalarySheet({ run, slips, loading, editable }: { run: Payroll; s
   });
 
   const view = rows.map(({ s, e }) => ({ s, e, ...previewRow(s.calc!, patchOf(s.employee_id), rules) }));
-  const totals = view.reduce((a, x) => ({ due: a.due + x.r.due, epf: a.epf + x.epf, esi: a.esi + x.esi, adv: a.adv + (Number(x.v.advance) || 0), pay: a.pay + x.payable }), { due: 0, epf: 0, esi: 0, adv: 0, pay: 0 });
+  const totals = view.reduce((a, x) => ({ due: a.due + x.r.due, epf: a.epf + x.epf, esi: a.esi + x.esi, adv: a.adv + x.adv, pay: a.pay + x.payable }), { due: 0, epf: 0, esi: 0, adv: 0, pay: 0 });
   const errors = view.filter((x) => x.r.error).length;
   const howSlip = slips.find((s) => s.employee_id === how) ?? null;
 
@@ -216,7 +220,7 @@ export function SalarySheet({ run, slips, loading, editable }: { run: Payroll; s
           SN: i + 1, "Card No": x.e?.employee_code ?? "", "ESIC NO": x.v.esic ?? "", "UAN NO": x.v.uan ?? "", "EMP. NAME": x.e?.full_name ?? "", DEPARTMENT: x.v.department ?? "", DESIGNATION: L.desig(x.e?.designation_id),
           "Salary Rate": x.v.rate, "BASIC +VDA RATE": x.v.basic_rate, HRA: x.v.hra_rate, "OTHER AL": x.r.other_rate, "Gross Salary": x.v.rate,
           "Working Days": x.v.working_days, EL: x.v.el, CL: x.v.cl, HLD: x.v.holidays, "PAID DAY": x.r.error ? "NA" : x.r.paid_days,
-          "Basic + VDA": x.r.basic, "HRA 40%": x.r.hra, "Other Allowance": x.r.other, "Due Salary": x.r.due, "PF SALARY": x.r.pf_salary, EPF: x.epf, ESI: x.esi, Advance: x.v.advance, Arrear: x.v.arrear, "Salary Payable": x.payable,
+          "Basic + VDA": x.r.basic, "HRA 40%": x.r.hra, "Other Allowance": x.r.other, "Due Salary": x.r.due, "PF SALARY": x.r.pf_salary, EPF: x.epf, ESI: x.esi, Advance: x.adv, Arrear: x.v.arrear, "Salary Payable": x.payable,
         })),
       },
       {
@@ -224,7 +228,7 @@ export function SalarySheet({ run, slips, loading, editable }: { run: Payroll; s
         rows: tailors.map((x, i) => ({
           SN: i + 1, "Card No": x.e?.employee_code ?? "", "ESIC NO": x.v.esic ?? "", "UAN NO": x.v.uan ?? "", "EMP. NAME": x.e?.full_name ?? "", DEPARTMENT: x.v.department ?? "",
           "Gross Salary": x.v.rate, "Earn Wages": x.v.earn_wages ?? 0, "Working Days": x.v.working_days, EL: x.v.el, CL: x.v.cl, HLD: x.v.holidays, "PAID DAY": x.r.error ? "NA" : x.r.paid_days,
-          "Due Salary": x.r.due, "Basic + VDA": x.r.basic, "Other Allowance": x.r.other, "PF SALARY": x.r.pf_salary, EPF: x.epf, ESI: x.esi, Arrears: x.v.arrear, Advance: x.v.advance, "Salary Payable": x.payable,
+          "Due Salary": x.r.due, "Basic + VDA": x.r.basic, "Other Allowance": x.r.other, "PF SALARY": x.r.pf_salary, EPF: x.epf, ESI: x.esi, Arrears: x.v.arrear, Advance: x.adv, "Salary Payable": x.payable,
         })),
       },
     ]);
@@ -292,7 +296,7 @@ export function SalarySheet({ run, slips, loading, editable }: { run: Payroll; s
                 <tr>{cols.map(([k, full], i) => <th key={k + i} className={cn(th, i < 2 ? "text-left" : "text-right")} title={full}>{k}</th>)}</tr>
               </thead>
               <tbody>
-                {view.map(({ s, e, v, r, epf, esi, payable }) => {
+                {view.map(({ s, e, v, r, epf, esi, payable, adv }) => {
                   const id = s.employee_id;
                   const pr = v.kind === "piece_rate";
                   const setDays = (k: (typeof DAY_KEYS)[number]) => (n: number) => setPatch(id, { [k]: n, days_source: "manual" });
@@ -307,6 +311,9 @@ export function SalarySheet({ run, slips, loading, editable }: { run: Payroll; s
                       {DAY_KEYS.map((k) => (
                         <td key={k} className={cn(td, editable && edit, "p-0")}>
                           <NumCell label={`${k} for ${e?.full_name}`} value={v[k]} onChange={setDays(k)} disabled={!editable} />
+                          {k === "working_days" && !!v.late_cut && v.days_source !== "manual" && !drafts[id]?.days_source && (
+                            <span className="block px-1 text-right text-[0.6rem] leading-none text-amber-700 dark:text-amber-400" title={`${v.late_marks} late marks cut ${v.late_cut} day`}>late −{v.late_cut}</span>
+                          )}
                         </td>
                       ))}
                       <td className={cn(td, "font-medium", r.error && "text-red-700")} title={r.error ?? undefined}>{r.error ? "NA" : r.paid_days}</td>
@@ -320,7 +327,17 @@ export function SalarySheet({ run, slips, loading, editable }: { run: Payroll; s
                       <td className={td}>{r.pf_salary}</td>
                       <td className={cn(td, v.epf_override != null && "text-amber-700")}>{epf}</td>
                       <td className={cn(td, v.esi_override != null && "text-amber-700")}>{esi}</td>
-                      <td className={cn(td, editable && edit, "p-0")}><NumCell label={`Advance for ${e?.full_name}`} value={v.advance} onChange={(n) => setPatch(id, { advance: n })} disabled={!editable} /></td>
+                      {v.advance_paid ? (
+                        <td
+                          className={cn(td, "font-medium text-amber-700 dark:text-amber-400")}
+                          title={`Advance Pay ${fmtMoney(v.advance_paid)}${Number(v.advance) ? ` + typed ${fmtMoney(Number(v.advance))}` : ""} — change it in Advance Pay`}
+                          aria-label={`Advance for ${e?.full_name}: ${adv}`}
+                        >
+                          {adv}
+                        </td>
+                      ) : (
+                        <td className={cn(td, editable && edit, "p-0")}><NumCell label={`Advance for ${e?.full_name}`} value={v.advance} onChange={(n) => setPatch(id, { advance: n })} disabled={!editable} /></td>
+                      )}
                       <td className={cn(td, editable && edit, "p-0")}><NumCell label={`Arrear for ${e?.full_name}`} value={v.arrear} onChange={(n) => setPatch(id, { arrear: n })} disabled={!editable} /></td>
                       <td className={cn(td, "font-semibold text-emerald-700 dark:text-emerald-400")}>{payable}</td>
                       <td className={cn(td, "p-0 text-center")}>

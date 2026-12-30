@@ -63,6 +63,7 @@ export function MyAttendancePage() {
       paidLeave: paid,
       asOf: today,
       unmarkedAs: company.settings.attendance.unmarked_as ?? "absent",
+      lateMarksPerHalfDay: company.settings.attendance.late_marks_per_half_day,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [monthQ.rows, leaves.rows, L.holidaySet, company, start]);

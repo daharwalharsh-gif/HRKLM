@@ -149,7 +149,7 @@ console.log("\nContract: schema vs src/data/types.ts");
     if (tm) tableMap.set(tm[1], tm[2]);
     if (/^\}/.test(line)) break;
   }
-  check(registry && tableMap.size === 32, `Tables registry lists 32 tables (found ${tableMap.size})`);
+  check(registry && tableMap.size === 33, `Tables registry lists 33 tables (found ${tableMap.size})`);
 
   const { rows: dbTables } = await db.query(
     `select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1`,
@@ -632,6 +632,23 @@ console.log("\nSalary sheet & bonus register (0006)");
   check(Number(pUpd.rows[0]?.paid) === 50, "admin updates bonus amounts paid");
   const aud = await as(A, `select count(*)::int as n from audit_logs where entity = 'bonus_register'`);
   check(aud.rows[0].n >= 2, `bonus changes are audit-logged (${aud.rows[0].n})`);
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nAdvance pay (0008)");
+{
+  const a = await as(A, `insert into salary_advances (employee_id, paid_on, amount, deduct_month) values ($1, '2026-12-05', 5000, '2026-12-01') returning id, company_id`, [carol.id]);
+  check(a.rows.length === 1 && a.rows[0].company_id === acme, "admin adds an advance (company filled in)");
+  await expectError("an advance must be more than 0", () => as(A, `insert into salary_advances (employee_id, paid_on, amount, deduct_month) values ($1, '2026-12-05', 0, '2026-12-01')`, [carol.id]), /check/i);
+  await expectError("deduct month is the first of a month", () => as(A, `insert into salary_advances (employee_id, paid_on, amount, deduct_month) values ($1, '2026-12-05', 10, '2026-12-15')`, [carol.id]), /check/i);
+  const own = await as(C, `select employee_id from salary_advances`);
+  check(own.rows.length === 1 && own.rows[0].employee_id === carol.id, "Carol reads her own advance");
+  const selfUpd = await as(C, `update salary_advances set amount = 1 where employee_id = $1 returning id`, [carol.id]);
+  check(selfUpd.rows.length === 0, "Carol cannot change her advance");
+  const other = await as(B, `select id from salary_advances`);
+  check(other.rows.length === 0, "another company cannot see advances");
+  const aud = await as(A, `select count(*)::int as n from audit_logs where entity = 'salary_advances'`);
+  check(aud.rows[0].n >= 1, `advances are audit-logged (${aud.rows[0].n})`);
 }
 
 // ---------------------------------------------------------------------------

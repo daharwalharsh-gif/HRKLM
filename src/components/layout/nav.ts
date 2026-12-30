@@ -1,5 +1,5 @@
 import {
-  BarChart3, BookOpenCheck, Building2, CalendarCheck2, CalendarDays, Clock4, DoorOpen, FileText, FolderOpen, Gift, Headset, History, LayoutDashboard, LifeBuoy,
+  BarChart3, BookOpenCheck, Building2, CalendarCheck2, CalendarDays, Clock4, DoorOpen, FileText, FolderOpen, Gift, HandCoins, Headset, History, LayoutDashboard, LifeBuoy,
   ListChecks, Package, PartyPopper, Plane, Receipt, ShieldCheck, Target, TrendingUp, User, Users, Wallet, Workflow,
   type LucideIcon,
 } from "lucide-react";
@@ -31,6 +31,7 @@ export const NAV: NavGroup[] = [
       { to: "/el-register", label: "EL Register", icon: BookOpenCheck, module: "leave" },
       { to: "/shifts", label: "Shifts", icon: Clock4, module: "shifts" },
       { to: "/payroll", label: "Payroll", icon: Wallet, module: "payroll" },
+      { to: "/advances", label: "Advance Pay", icon: HandCoins, module: "payroll" },
       { to: "/bonus", label: "Bonus", icon: Gift, module: "payroll" },
     ],
   },
