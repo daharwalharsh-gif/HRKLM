@@ -8,8 +8,10 @@
  */
 import { db, f, DataError } from "@/data";
 import type { Payroll, SalaryAdvance } from "@/data/types";
+import type { AdvanceImportParse, AdvanceImportRow } from "@/lib/advance-import";
 import { addMonths, fmtMonth, monthStart } from "@/lib/format";
 import type { Actor } from "./common";
+import { matchCards } from "./el";
 import { processEmployee } from "./payroll";
 
 export interface AdvanceInput {
@@ -111,4 +113,107 @@ export async function deleteAdvance(actor: Actor, adv: SalaryAdvance): Promise<A
   await assertOpen(adv.deduct_month, "this advance is already deducted and cannot be deleted.");
   await db.remove("salary_advances", adv.id);
   return { rows: [], ...(await refreshSlips(actor, adv.employee_id, [adv.deduct_month])) };
+}
+
+/* ------------------------------------------------------------------ */
+/* Import from a CSV / Excel list                                      */
+/* ------------------------------------------------------------------ */
+
+export interface AdvancePlanRow extends AdvanceImportRow {
+  employee_id: string | null;
+  /** HRMS name and code of the matched employee. */
+  employee: string | null;
+  /** Why the row is left out (null = it is imported). */
+  skip: string | null;
+  /** Imported, but worth a look (the name in the file differs from the HRMS). */
+  warning: string | null;
+}
+
+const words = (s: string) => s.toLowerCase().replace(/[^a-z ]/g, " ").split(/\s+/).filter(Boolean);
+/** Same person when the first names agree or one name holds the other. */
+const sameName = (a: string, b: string) => {
+  const x = words(a);
+  const y = words(b);
+  if (!x.length || !y.length) return true;
+  return x[0] === y[0] || x.join(" ").includes(y.join(" ")) || y.join(" ").includes(x.join(" "));
+};
+
+/** Match each row to an employee and say which rows will be imported. */
+export async function planAdvanceImport(actor: Actor, parsed: AdvanceImportParse): Promise<AdvancePlanRow[]> {
+  const [{ rows: emps }, { rows: runs }, { rows: existing }] = await Promise.all([db.list("employees"), db.list("payroll"), db.list("salary_advances")]);
+  const match = matchCards({ rows: parsed.rows }, actor.company, emps);
+  const byIndex = new Map(match.matched.map((m) => [m.index, m.employee_id]));
+  const emp = new Map(emps.map((e) => [e.id, e]));
+  const closed = new Map(runs.filter((r) => isClosed(r)).map((r) => [r.month, r.status]));
+  const have = new Set(existing.map((a) => `${a.employee_id}|${a.paid_on}|${a.deduct_month}|${Number(a.amount)}`));
+  return parsed.rows.map((r, i) => {
+    const employee_id = byIndex.get(i) ?? null;
+    const e = employee_id ? emp.get(employee_id) : null;
+    let skip = r.error;
+    if (!skip && !e) skip = `No employee with ID ${r.card}`;
+    if (!skip && e?.status === "inactive") skip = `${e.full_name} is inactive`;
+    if (!skip && r.deduct_month) {
+      for (let k = 0; k < r.installments; k++) {
+        const m = addMonths(r.deduct_month, k);
+        if (closed.has(m)) {
+          skip = `${fmtMonth(m, true)} payroll is already ${closed.get(m)}`;
+          break;
+        }
+      }
+    }
+    if (!skip && e && r.amount != null) {
+      const first = splitAmount(r.amount, r.installments)[0];
+      if (have.has(`${e.id}|${r.paid_on}|${r.deduct_month}|${first}`)) skip = "Already in Advance Pay";
+    }
+    const warning = !skip && e && r.name && !sameName(r.name, e.full_name) ? `Name in the file is "${r.name}"` : null;
+    return { ...r, employee_id, employee: e ? `${e.full_name} (${e.employee_code})` : null, skip, warning };
+  });
+}
+
+export interface AdvanceImportResult {
+  /** Advances imported (rows of the file). */
+  advances: number;
+  /** Monthly deductions created (an advance in 3 installments makes 3). */
+  entries: number;
+  amount: number;
+  slips: number;
+  failed: number;
+}
+
+/** Add the rows that are ready; payslips already processed for those months are recalculated. */
+export async function importAdvances(actor: Actor, plan: AdvancePlanRow[], onProgress?: (step: string) => void): Promise<AdvanceImportResult> {
+  const ready = plan.filter((r) => !r.skip && r.employee_id && r.amount != null && r.paid_on && r.deduct_month);
+  if (!ready.length) throw new DataError("No advances to import.");
+  const rows: Partial<SalaryAdvance>[] = [];
+  for (const r of ready) {
+    const parts = splitAmount(r.amount!, r.installments);
+    parts.forEach((amount, k) =>
+      rows.push({
+        employee_id: r.employee_id!,
+        paid_on: r.paid_on!,
+        amount,
+        deduct_month: addMonths(r.deduct_month!, k),
+        remarks: r.installments > 1 ? `Installment ${k + 1}/${r.installments}${r.remarks ? ` · ${r.remarks}` : ""}` : r.remarks,
+      }),
+    );
+  }
+  for (const m of new Set(rows.map((x) => x.deduct_month!))) await assertOpen(m, "deduct those advances from a later month.");
+  for (let i = 0; i < rows.length; i += 200) {
+    onProgress?.(`Saving advances ${Math.min(i + 200, rows.length)} of ${rows.length}`);
+    await db.insert("salary_advances", rows.slice(i, i + 200), { returning: false });
+  }
+  let slips = 0;
+  let failed = 0;
+  const { rows: runs } = await db.list("payroll");
+  const open = new Set(runs.filter((r) => !isClosed(r)).map((r) => r.month));
+  // Only months with a payroll run can have a payslip to update.
+  const pairs = [...new Set(rows.filter((x) => open.has(x.deduct_month!)).map((x) => `${x.employee_id}|${x.deduct_month}`))];
+  for (const [i, p] of pairs.entries()) {
+    onProgress?.(`Updating payslips ${i + 1} of ${pairs.length}`);
+    const [id, m] = p.split("|");
+    const r = await refreshSlips(actor, id, [m]);
+    slips += r.slips;
+    failed += r.failed;
+  }
+  return { advances: ready.length, entries: rows.length, amount: ready.reduce((a, r) => a + r.amount!, 0), slips, failed };
 }

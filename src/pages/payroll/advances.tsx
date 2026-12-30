@@ -3,7 +3,7 @@
  * of the month chosen for it and shows as "Advance" on that month's salary sheet and payslip.
  */
 import { useMemo, useState } from "react";
-import { CalendarClock, CheckCircle2, HandCoins, MoreHorizontal, Pencil, Plus, Trash2, Wallet } from "lucide-react";
+import { CalendarClock, CheckCircle2, HandCoins, MoreHorizontal, Pencil, Plus, Trash2, Upload, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useConfirm } from "@/components/common/confirm";
@@ -21,6 +21,7 @@ import { exportExcel } from "@/lib/excel";
 import { addMonths, fmtDate, fmtMoney, fmtMonth, monthStart, todayISO } from "@/lib/format";
 import { exportTablePdf, rs } from "@/lib/pdf";
 import { addAdvance, deleteAdvance, updateAdvance, type AdvanceResult } from "@/services/advances";
+import { AdvanceImportDialog } from "./advance-import-dialog";
 
 type Stage = "pending" | "processed" | "deducted";
 const STAGE: Record<Stage, { label: string; tone: string }> = {
@@ -51,6 +52,7 @@ export function AdvancesPage() {
   const [search, setSearch] = useState("");
   const [month, setMonth] = useState("");
   const [stage, setStage] = useState("");
+  const [importing, setImporting] = useState(false);
   const canAdd = can("payroll", "add") || can("payroll", "edit");
   const canEdit = can("payroll", "edit");
   const canDelete = can("payroll", "delete") || can("payroll", "edit");
@@ -164,6 +166,11 @@ export function AdvancesPage() {
           <>
             {can("payroll", "export") && <ExportMenu entity="advance pay" onExcel={onExcel} onPdf={onPdf} disabled={!filtered.length} />}
             {canAdd && (
+              <Button variant="outline" onClick={() => setImporting(true)}>
+                <Upload /> Import CSV
+              </Button>
+            )}
+            {canAdd && (
               <Button onClick={() => setForm({ open: true, adv: null })}>
                 <Plus /> Add advance
               </Button>
@@ -222,6 +229,7 @@ export function AdvancesPage() {
         submitText={editing ? "Save advance" : "Add advance"}
         onSubmit={(v) => save.mutateAsync(v)}
       />
+      {importing && <AdvanceImportDialog onClose={() => setImporting(false)} />}
     </div>
   );
 }
