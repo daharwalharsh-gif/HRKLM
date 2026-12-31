@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, BarChart3, Fingerprint, CalendarCheck2, CalendarDays, CheckCheck, ClipboardList, Clock, Download, FileUp, Lock, Pencil, Save, Trash2, Upload, UserCheck, UserMinus, UserX, Users,
+  AlertTriangle, BarChart3, Fingerprint, CalendarCheck2, CalendarDays, PartyPopper, CheckCheck, ClipboardList, Clock, Download, FileUp, Lock, Pencil, Save, Trash2, Upload, UserCheck, UserMinus, UserX, Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,6 +28,7 @@ import { exportTablePdf } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
 import { deleteAttendance, markAttendance, type MarkRow } from "@/services/attendance";
 import { AttendanceReports } from "./attendance-reports";
+import { HolidayCalendar } from "./holiday-calendar";
 import { CELL_STYLE, timeOf } from "./shared";
 
 /* ------------------------------------------------------------------ */
@@ -60,7 +61,16 @@ export function AttendancePage() {
   const [tab, setTab] = useState("daily");
   return (
     <div>
-      <PageHeader icon={CalendarCheck2} title="Attendance Management" description="Daily register, monthly summary, daily & weekly reports, imports and raw records — locked months feed payroll." />
+      <PageHeader
+        icon={CalendarCheck2}
+        title="Attendance Management"
+        description="Daily register, monthly summary, daily & weekly reports, imports and raw records — locked months feed payroll."
+        actions={
+          <Button variant="outline" onClick={() => setTab("holidays")}>
+            <PartyPopper /> Holiday calendar
+          </Button>
+        }
+      />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="mb-2 flex h-auto w-full flex-wrap justify-start gap-1 sm:w-fit">
           <TabsTrigger value="daily"><ClipboardList /> Daily register</TabsTrigger>
@@ -68,12 +78,14 @@ export function AttendancePage() {
           <TabsTrigger value="reports"><BarChart3 /> Reports</TabsTrigger>
           {canEdit && <TabsTrigger value="import"><Upload /> Import</TabsTrigger>}
           <TabsTrigger value="records"><Clock /> Records</TabsTrigger>
+          <TabsTrigger value="holidays"><PartyPopper /> Holiday calendar</TabsTrigger>
         </TabsList>
         <TabsContent value="daily"><DailyRegister canEdit={canEdit} /></TabsContent>
         <TabsContent value="monthly"><MonthlyRegister canEdit={canEdit} /></TabsContent>
         <TabsContent value="reports"><AttendanceReports /></TabsContent>
         {canEdit && <TabsContent value="import"><ImportAttendance onDone={() => setTab("records")} /></TabsContent>}
         <TabsContent value="records"><Records canEdit={canEdit} canDelete={can("attendance", "delete")} /></TabsContent>
+        <TabsContent value="holidays"><HolidayCalendar /></TabsContent>
       </Tabs>
     </div>
   );
