@@ -590,6 +590,8 @@ export interface Payslip extends EmployeeRow {
   calc?: PayslipCalc | null;
   /** Processed on its own (single employee): processing all employees leaves this payslip as it is. */
   processed_alone?: boolean | null;
+  /** Paid in the employee's full & final settlement: left out of the run's bank transfer. */
+  paid_in_fnf?: boolean | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -755,8 +757,10 @@ export interface ExitSettlement {
   bonus_note?: string | null;
   /** How the suggested leave encashment was worked out (EL register balance × gross ÷ divisor). */
   leave_note?: string | null;
-  /** How the suggested pending salary was worked out (paid days from attendance, months not in payroll). */
+  /** How the suggested pending salary was worked out (payslips not yet paid, else paid days from attendance). */
   salary_note?: string | null;
+  /** Payslips whose net pay is in the pending salary: marked paid when the exit is completed. */
+  salary_payslips?: string[] | null;
 }
 
 export interface ExitRequest extends EmployeeRow {

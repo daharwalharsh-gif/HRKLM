@@ -483,7 +483,8 @@ export async function approveRun(actor: Actor, run: Payroll) {
   const wf = await workflowSettings("payroll");
   // Payslips approved earlier on their own were announced then.
   const fresh = errs.filter((p) => !isFinal(p));
-  await db.updateWhere("payslips", [f.eq("payroll_id", run.id)], { status: "approved" });
+  // A payslip already paid (in an employee's F&F) stays paid.
+  await db.updateWhere("payslips", [f.eq("payroll_id", run.id), f.in("status", ["draft", "processed"])], { status: "approved" });
   const updated = await db.update("payroll", run.id, { status: "approved", approved_by: actor.user.id, approved_at: new Date().toISOString() });
   if (wf.notify_employees !== false) await notifySlips(run, fresh.map((s) => s.employee_id));
   return updated;

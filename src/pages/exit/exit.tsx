@@ -437,7 +437,7 @@ function ExitAdmin() {
 /* Detail sheet                                                         */
 /* ------------------------------------------------------------------ */
 
-type SettlementKey = Exclude<keyof ExitSettlement, "bonus_note" | "leave_note" | "salary_note" | "net_payable">;
+type SettlementKey = Exclude<keyof ExitSettlement, "bonus_note" | "leave_note" | "salary_note" | "salary_payslips" | "net_payable">;
 
 const SETTLEMENT_FIELDS: { key: SettlementKey; label: string; deduction?: boolean }[] = [
   { key: "pending_salary", label: "Pending salary" },

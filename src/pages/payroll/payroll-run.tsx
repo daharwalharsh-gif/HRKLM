@@ -562,7 +562,7 @@ export function PayrollRunPage() {
       const { rows: fins } = await db.list("employee_financials");
       const byEmp = new Map(fins.map((x) => [x.employee_id, x]));
       const rows = rowsForExport()
-        .filter(({ s }) => byEmp.has(s.employee_id) && s.net_pay > 0)
+        .filter(({ s }) => byEmp.has(s.employee_id) && s.net_pay > 0 && !s.paid_in_fnf)
         .map(({ s, e }) => {
           const fin = byEmp.get(s.employee_id)!;
           return {
@@ -576,8 +576,10 @@ export function PayrollRunPage() {
             Narration: `Salary ${fmtMonth(run.month)}`,
           };
         });
-      const missing = filtered.length - rows.length;
+      const fnf = filtered.filter((s) => s.paid_in_fnf).length;
+      const missing = filtered.length - rows.length - fnf;
       exportExcel(`Bank-statement-${run.month.slice(0, 7)}`, [{ name: "Bank transfer", rows }]);
+      if (fnf > 0) toast.info(`${fnf} employee(s) left out – salary paid in their full & final settlement.`);
       if (missing > 0) toast.warning(`${missing} employee(s) skipped – bank details not available or zero net pay.`);
     } catch (e) {
       toast.error((e as Error).message);
@@ -620,6 +622,11 @@ export function PayrollRunPage() {
       cell: (s) => (
         <span className="flex items-center gap-1.5">
           <StatusBadge status={s.status} label={labelOf(PAYROLL_STATUSES, s.status)} />
+          {s.paid_in_fnf && (
+            <span title="Paid in the employee's full & final settlement; left out of the bank transfer" className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
+              Paid in F&F
+            </span>
+          )}
           {s.processed_alone && (
             <span title="Run for this employee on their own: processing all employees leaves this payslip as it is" className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-800 dark:bg-blue-500/15 dark:text-blue-300">
               Single run
