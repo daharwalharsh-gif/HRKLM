@@ -298,6 +298,8 @@ export function SalarySheet({ run, slips, loading, editable }: { run: Payroll; s
               <tbody>
                 {view.map(({ s, e, v, r, epf, esi, payable, adv }) => {
                   const id = s.employee_id;
+                  // An approved payslip (single employee approved early) is final.
+                  const rowEdit = editable && s.status !== "approved" && s.status !== "paid";
                   const pr = v.kind === "piece_rate";
                   const setDays = (k: (typeof DAY_KEYS)[number]) => (n: number) => setPatch(id, { [k]: n, days_source: "manual" });
                   return (
@@ -309,8 +311,8 @@ export function SalarySheet({ run, slips, loading, editable }: { run: Payroll; s
                       </td>
                       <td className={td}>{fmtMoney(v.rate).replace("₹", "")}</td>
                       {DAY_KEYS.map((k) => (
-                        <td key={k} className={cn(td, editable && edit, "p-0")}>
-                          <NumCell label={`${k} for ${e?.full_name}`} value={v[k]} onChange={setDays(k)} disabled={!editable} />
+                        <td key={k} className={cn(td, rowEdit && edit, "p-0")}>
+                          <NumCell label={`${k} for ${e?.full_name}`} value={v[k]} onChange={setDays(k)} disabled={!rowEdit} />
                           {k === "working_days" && !!v.late_cut && v.days_source !== "manual" && !drafts[id]?.days_source && (
                             <span className="block px-1 text-right text-[0.6rem] leading-none text-amber-700 dark:text-amber-400" title={`${v.late_marks} late marks cut ${v.late_cut} day`}>late −{v.late_cut}</span>
                           )}
@@ -321,8 +323,8 @@ export function SalarySheet({ run, slips, loading, editable }: { run: Payroll; s
                       <td className={td}>{r.hra}</td>
                       <td className={td}>{r.other}</td>
                       <td className={cn(td, "font-medium")}>{r.due}</td>
-                      <td className={cn(td, pr && editable && edit, "p-0")}>
-                        {pr ? <NumCell label={`Production for ${e?.full_name}`} value={v.earn_wages} onChange={(n) => setPatch(id, { earn_wages: n })} disabled={!editable} wide /> : <span className="px-1 text-muted-foreground/50">—</span>}
+                      <td className={cn(td, pr && rowEdit && edit, "p-0")}>
+                        {pr ? <NumCell label={`Production for ${e?.full_name}`} value={v.earn_wages} onChange={(n) => setPatch(id, { earn_wages: n })} disabled={!rowEdit} wide /> : <span className="px-1 text-muted-foreground/50">—</span>}
                       </td>
                       <td className={td}>{r.pf_salary}</td>
                       <td className={cn(td, v.epf_override != null && "text-amber-700")}>{epf}</td>
@@ -336,9 +338,9 @@ export function SalarySheet({ run, slips, loading, editable }: { run: Payroll; s
                           {adv}
                         </td>
                       ) : (
-                        <td className={cn(td, editable && edit, "p-0")}><NumCell label={`Advance for ${e?.full_name}`} value={v.advance} onChange={(n) => setPatch(id, { advance: n })} disabled={!editable} /></td>
+                        <td className={cn(td, rowEdit && edit, "p-0")}><NumCell label={`Advance for ${e?.full_name}`} value={v.advance} onChange={(n) => setPatch(id, { advance: n })} disabled={!rowEdit} /></td>
                       )}
-                      <td className={cn(td, editable && edit, "p-0")}><NumCell label={`Arrear for ${e?.full_name}`} value={v.arrear} onChange={(n) => setPatch(id, { arrear: n })} disabled={!editable} /></td>
+                      <td className={cn(td, rowEdit && edit, "p-0")}><NumCell label={`Arrear for ${e?.full_name}`} value={v.arrear} onChange={(n) => setPatch(id, { arrear: n })} disabled={!rowEdit} /></td>
                       <td className={cn(td, "font-semibold text-emerald-700 dark:text-emerald-400")}>{payable}</td>
                       <td className={cn(td, "p-0 text-center")}>
                         <button type="button" className="inline-flex size-6 items-center justify-center rounded text-brand-blue hover:bg-secondary" onClick={() => setHow(id)} aria-label={`How ${e?.full_name}'s salary is calculated`} title="How it's calculated">
@@ -377,7 +379,7 @@ export function SalarySheet({ run, slips, loading, editable }: { run: Payroll; s
       </Section>
 
       {importing && <SalaryImportDialog run={run} onClose={() => setImporting(false)} />}
-      <HowDialog slip={howSlip} patch={how ? patchOf(how) : {}} onPatch={(p) => how && setPatch(how, p)} onClose={() => setHow(null)} editable={editable} />
+      <HowDialog slip={howSlip} patch={how ? patchOf(how) : {}} onPatch={(p) => how && setPatch(how, p)} onClose={() => setHow(null)} editable={editable && !!howSlip && howSlip.status !== "approved" && howSlip.status !== "paid"} />
     </div>
   );
 }

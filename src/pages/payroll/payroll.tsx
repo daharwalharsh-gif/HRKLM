@@ -32,7 +32,7 @@ import { exportTablePdf, rs } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
 import { reviseSalary, type SalaryInput } from "@/services/employees";
 import { createRun, deleteRun, lockAttendance, processEmployee, processRun } from "@/services/payroll";
-import { PayrollPipeline } from "./payroll-run";
+import { completedSteps, PAYROLL_STEPS, PayrollPipeline } from "./payroll-run";
 import { ExtraWorkTab } from "./extra-work";
 
 /* ------------------------------------------------------------------ */
@@ -767,7 +767,10 @@ export function PayrollPage() {
               </div>
 
               <Section title="Payroll workflow" description={`Where ${fmtMonth(latest.month, true)} stands in the 7-step payroll workflow`}>
-                <PayrollPipeline run={latest} />
+                <PayrollPipeline
+                  run={latest}
+                  view={PAYROLL_STEPS.map((_, i) => (i === Math.min(completedSteps(latest), PAYROLL_STEPS.length - 1) ? { hint: "Open this payroll run", onClick: () => nav(`/payroll/${latest.id}`) } : {}))}
+                />
               </Section>
 
               {runs.length >= 2 && (

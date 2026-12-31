@@ -137,9 +137,11 @@ test("payroll for one employee feeds the bonus sheet", async ({ page }) => {
   const days = Number(((await toast.textContent()) ?? "").match(/· ([\d.]+) paid day/)![1]);
   await settle(page);
 
-  // The run stays a draft with that one payslip: approving the month still needs the full process.
+  // The run stays a draft with that one payslip: the month is not approved, only this payslip can be (Step 6).
   await expect(page.getByText("Attendance not locked")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Approve/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Approve$/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Approve payslip" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Step 6: Payroll Approval/ })).toBeVisible();
   await page.getByRole("tab", { name: "Payslips" }).click();
   await expect(page.locator("table tbody tr")).toHaveCount(1);
   await page.getByRole("button", { name: "Payslip actions" }).click();

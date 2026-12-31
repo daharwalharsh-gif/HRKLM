@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import {
   ArrowLeft, BadgeCheck, Banknote, Calculator, CalendarCheck2, Check, CircleDollarSign, Download, Eye, FileDown, Landmark, Lock, LockOpen,
-  MoreHorizontal, Pencil, Plus, ReceiptIndianRupee, Trash2, UserCheck, UserMinus, Users, Wallet, X,
+  ChevronRight, MoreHorizontal, Pencil, Plus, ReceiptIndianRupee, Trash2, UserCheck, UserMinus, Users, Wallet, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -28,7 +28,7 @@ import { exportExcel } from "@/lib/excel";
 import { amountInWords, fmtDateTime, fmtMoney, fmtMonth, fmtNumber, monthEnd } from "@/lib/format";
 import { downloadPayslip, exportTablePdf, rs } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
-import { adjustPayslip, approveRun, deleteRun, lockAttendance, markPaid, processEmployee, processRun, unlockAttendance, type ProcessResult } from "@/services/payroll";
+import { adjustPayslip, approveRun, approveSingles, deleteRun, lockAttendance, markPaid, processEmployee, processRun, unlockAttendance, type ProcessResult } from "@/services/payroll";
 import { CalcSteps, SalarySheet, SheetRulesCard, previewRow } from "./salary-sheet";
 
 /* ------------------------------------------------------------------ */
@@ -53,20 +53,49 @@ export function completedSteps(run: Pick<Payroll, "status" | "attendance_locked"
   return run.attendance_locked ? 1 : 0;
 }
 
-export function PayrollPipeline({ run, compact }: { run: Pick<Payroll, "status" | "attendance_locked"> | null | undefined; compact?: boolean }) {
+/** How one step shows on a run page: its state, a short note and what a click on it does. */
+export interface StepView {
+  state?: "done" | "current" | "todo";
+  note?: string | null;
+  /** What clicking the step does (shown as its tooltip). */
+  hint?: string;
+  onClick?: () => void;
+}
+
+export function PayrollPipeline({
+  run,
+  compact,
+  view,
+  disabled,
+}: {
+  run: Pick<Payroll, "status" | "attendance_locked"> | null | undefined;
+  compact?: boolean;
+  /** Per-step state and click action; without it the steps follow the run's status. */
+  view?: StepView[];
+  disabled?: boolean;
+}) {
   const done = completedSteps(run);
   return (
     <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7" aria-label="Payroll workflow progress">
       {PAYROLL_STEPS.map((s, i) => {
-        const state = i < done ? "done" : i === done && run ? "current" : "todo";
+        const v = view?.[i];
+        const state = v?.state ?? (i < done ? "done" : i === done && run ? "current" : "todo");
+        const act = v?.onClick && !disabled ? v.onClick : undefined;
         return (
           <li
             key={s.label}
+            role={act ? "button" : undefined}
+            tabIndex={act ? 0 : undefined}
+            title={act ? v?.hint : undefined}
+            aria-label={act ? `Step ${i + 1}: ${s.label} — ${v?.hint ?? ""}` : undefined}
+            onClick={act}
+            onKeyDown={act ? (ev) => (ev.key === "Enter" || ev.key === " ") && (ev.preventDefault(), act()) : undefined}
             className={cn(
               "relative flex items-center gap-2.5 rounded-xl border px-3 py-2.5 transition",
               state === "done" && "border-emerald-200 bg-emerald-50/70 dark:border-emerald-500/20 dark:bg-emerald-500/5",
               state === "current" && "border-brand-blue/40 bg-secondary shadow-sm ring-2 ring-brand-blue/15",
               state === "todo" && "bg-card",
+              act && "cursor-pointer outline-none hover:-translate-y-0.5 hover:border-brand-blue hover:shadow-md focus-visible:ring-2 focus-visible:ring-brand-blue",
             )}
           >
             <span
@@ -82,6 +111,9 @@ export function PayrollPipeline({ run, compact }: { run: Pick<Payroll, "status" 
             <span className="min-w-0">
               {!compact && <span className="block text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">Step {i + 1}</span>}
               <span className={cn("block text-xs leading-tight font-medium", state === "todo" && "text-muted-foreground")}>{s.label}</span>
+              {v?.note && <span className="mt-0.5 block text-[10px] leading-tight text-muted-foreground">{v.note}</span>}
+              {act && state !== "done" && <span className="mt-0.5 flex items-center gap-0.5 text-[10px] font-semibold text-brand-blue">Click to continue <ChevronRight className="size-3" /></span>}
+              {act && state === "done" && <span className="mt-0.5 block text-[10px] font-medium text-emerald-700 dark:text-emerald-400">Click to open</span>}
             </span>
           </li>
         );
@@ -334,11 +366,13 @@ export function PayrollRunPage() {
 
   const lockA = useAction((r: Payroll) => lockAttendance(r), { success: "Attendance locked for payroll" });
   const unlockA = useAction((r: Payroll) => unlockAttendance(r), { success: "Attendance unlocked" });
-  const processA = useAction((r: Payroll) => processRun(actor, r), {
+  // From a workflow step the month may not be locked yet: lock it first.
+  const processA = useAction(async (r: Payroll) => processRun(actor, r.attendance_locked ? r : await lockAttendance(r)), {
     success: (r) => `Payroll processed for ${r.processed} employee(s)${r.kept.length ? ` · ${r.kept.length} run on their own left as they are` : ""}`,
     onSuccess: (r) => setResult(r),
   });
   const approveA = useAction((r: Payroll) => approveRun(actor, r), { success: "Payroll approved – payslips published to employees" });
+  const singlesA = useAction((r: Payroll) => approveSingles(r), { success: (r) => `${r.approved} payslip(s) approved – published to the employee` });
   const paidA = useAction((r: Payroll) => markPaid(r), { success: "Payroll marked as paid" });
   const deleteA = useAction((r: Payroll) => deleteRun(r), { success: "Payroll run deleted", onSuccess: () => nav("/payroll") });
   const oneA = useAction((x: { r: Payroll; id: string }) => processEmployee(actor, x.r, x.id, { alone: true }), {
@@ -383,7 +417,7 @@ export function PayrollRunPage() {
   const sheetMode = payrollMethod(company?.settings) === "sheet";
   // Runs paid before the salary sheet (payslips without its calculation) open on the payslips.
   const shownTab = tab ?? (sheetMode && (editable || slips.some((s) => s.calc)) ? "sheet" : "slips");
-  const busy = lockA.isPending || unlockA.isPending || processA.isPending || approveA.isPending || paidA.isPending || deleteA.isPending || oneA.isPending;
+  const busy = lockA.isPending || unlockA.isPending || processA.isPending || approveA.isPending || paidA.isPending || deleteA.isPending || oneA.isPending || singlesA.isPending;
   const monthLast = monthEnd(run.month);
   const oneHasSlip = !!oneEmp && slips.some((s) => s.employee_id === oneEmp);
   const monthName = fmtMonth(run.month, true);
@@ -396,6 +430,8 @@ export function PayrollRunPage() {
   });
   const aloneList = aloneNames.length > 3 ? `${aloneNames.slice(0, 3).join(", ")} and ${aloneNames.length - 3} more` : aloneNames.join(", ");
   const onlySingles = run?.status === "draft" && slips.length > 0 && alone.length === slips.length;
+  const pending = alone.filter((s) => s.status !== "approved" && s.status !== "paid");
+  const who = alone.length === 1 ? aloneNames[0] : `${alone.length} employees`;
 
   const doLock = async () => {
     if (await confirm({ title: `Lock attendance for ${monthName}?`, description: "Attendance records for the month become read-only so payable days can't change while payroll is processed. You can unlock until payroll is approved.", confirmText: "Lock attendance" }))
@@ -409,10 +445,27 @@ export function PayrollRunPage() {
     const ok = await confirm(
       run.status === "processed"
         ? { title: "Re-process payroll for all employees?", description: `Payslips are recalculated from current attendance and salary data. Manual adjustments are kept.${keptNote}`, confirmText: "Re-process" }
-        : { title: `Process payroll for all employees · ${monthName}?`, description: `Payslips are made for every active employee of the month.${keptNote}`, confirmText: "Process all employees" },
+        : run.attendance_locked
+          ? { title: `Process payroll for all employees · ${monthName}?`, description: `Payslips are made for every active employee of the month.${keptNote}`, confirmText: "Process all employees" }
+          : { title: `Lock attendance and process all employees · ${monthName}?`, description: `The month's attendance becomes read-only, then payslips are made for every active employee.${keptNote}`, confirmText: "Process all employees" },
     );
     if (ok) processA.mutate(run);
   };
+  const doApproveSingles = async () => {
+    if (
+      await confirm({
+        title: `Approve the payslip of ${pending.length === 1 ? aloneNames[alone.indexOf(pending[0])] : `${pending.length} employees`}?`,
+        description: `Net pay ${fmtMoney(pending.reduce((a, s) => a + s.net_pay, 0))}. The payslip is published to the employee (My Payslips) and can no longer change. Everyone else's ${monthName} payroll stays open — run it with Process all employees.`,
+        confirmText: "Approve payslip",
+      })
+    )
+      singlesA.mutate(run);
+  };
+  const openSlips = () => {
+    setTab("slips");
+    if (alone.length === 1) download(alone[0]);
+  };
+
   const doApprove = async () => {
     if (await confirm({ title: `Approve payroll for ${monthName}?`, description: `${slips.length} payslip(s), net payout ${fmtMoney(run.total_net)}. Payslips will be published to employees and can no longer be edited.`, confirmText: "Approve payroll" }))
       approveA.mutate(run);
@@ -423,6 +476,26 @@ export function PayrollRunPage() {
   const doDelete = async () => {
     if (await confirm({ title: "Delete this payroll run?", description: "All draft payslips for the month are removed and attendance is unlocked.", confirmText: "Delete run", destructive: true })) deleteA.mutate(run);
   };
+
+  // What each workflow step shows and does when clicked.
+  const canEdit = editable && can("payroll", "edit");
+  const stepView: StepView[] = PAYROLL_STEPS.map(() => ({}));
+  if (onlySingles) {
+    // A single-employee run: the steps follow that employee; the rest of the month is not run yet.
+    stepView[0] = run.attendance_locked ? { state: "done" } : { state: "todo", note: "Only to process all employees" };
+    for (const i of [1, 2, 3, 4]) stepView[i] = { state: "done", note: i === 1 ? `Done for ${who}` : null };
+    stepView[5] = pending.length
+      ? { state: "current", note: `For ${who}`, hint: `Approve the payslip of ${who}`, onClick: can("payroll", "approve") ? doApproveSingles : undefined }
+      : { state: "done", note: `Approved: ${who}` };
+    stepView[6] = pending.length ? { state: "todo" } : { state: "done", note: "Published to the employee", hint: alone.length === 1 ? "Download the payslip" : "Open the payslips", onClick: openSlips };
+  } else {
+    if (canEdit && run.status === "draft") {
+      if (!run.attendance_locked) stepView[0] = { hint: "Lock attendance for the month", onClick: doLock };
+      for (const i of [1, 2, 3, 4]) stepView[i] = { hint: run.attendance_locked ? "Process payroll for all employees" : "Lock attendance and process all employees", onClick: doProcess };
+    }
+    if (run.status === "processed" && can("payroll", "approve")) stepView[5] = { hint: "Approve the payroll", onClick: doApprove };
+    if (run.status === "approved" || run.status === "paid") stepView[6] = { hint: "Open the payslips", onClick: () => setTab("slips") };
+  }
 
   const rowsForExport = () => filtered.map((s) => ({ s, e: L.emp(s.employee_id) }));
 
@@ -576,12 +649,12 @@ export function PayrollRunPage() {
             <DropdownMenuItem onClick={() => download(s)}>
               <FileDown /> Download PDF
             </DropdownMenuItem>
-            {editable && can("payroll", "edit") && (
+            {editable && can("payroll", "edit") && s.status !== "approved" && s.status !== "paid" && (
               <DropdownMenuItem onClick={() => oneA.mutate({ r: run, id: s.employee_id })} disabled={busy}>
                 <Calculator /> Recalculate this employee
               </DropdownMenuItem>
             )}
-            {editable && !sheetMode && can("payroll", "edit") && (
+            {editable && !sheetMode && can("payroll", "edit") && s.status !== "approved" && s.status !== "paid" && (
               <DropdownMenuItem onClick={() => setAdjust(s)}>
                 <Pencil /> Adjust earnings / deductions
               </DropdownMenuItem>
@@ -683,22 +756,28 @@ export function PayrollRunPage() {
       />
 
       <Section className="mb-6" title="Workflow progress" description="Attendance Lock → Fetch Employee Salary → Payable Days → Allowances → Deductions → Approval → Payslip">
-        <PayrollPipeline run={run} />
+        <PayrollPipeline run={run} view={stepView} disabled={busy} />
         {onlySingles && (
-          <div className="mt-3 flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 text-sm text-blue-900 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200">
+          <div className="mt-3 flex flex-wrap items-start gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 text-sm text-blue-900 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200">
             <UserCheck className="mt-0.5 size-4 shrink-0" />
-            <span>
-              Payroll has been run for <b>{alone.length} employee(s) only</b>: {aloneList}. Nobody else is processed yet. To run everyone else, lock attendance and then Process all employees —
-              {alone.length === 1 ? " this employee is" : " these employees are"} left as they are.
+            <span className="min-w-0 flex-1">
+              Payroll has been run for <b>{alone.length} employee(s) only</b>: {aloneList}. The steps above show {alone.length === 1 ? "this employee" : "these employees"}:{" "}
+              {pending.length ? "Step 6 approves the payslip." : "the payslip is approved and published to the employee."} Nobody else is processed yet — to run everyone else use
+              Process all employees; {alone.length === 1 ? "this employee is" : "these employees are"} left as they are.
             </span>
+            {pending.length > 0 && can("payroll", "approve") && (
+              <ActionButton size="sm" onClick={doApproveSingles} disabled={busy} className="bg-emerald-600 text-white hover:bg-emerald-600/90">
+                <BadgeCheck /> Approve payslip
+              </ActionButton>
+            )}
           </div>
         )}
         {run.status === "draft" && !run.attendance_locked && (
           <p className="mt-3 text-sm text-muted-foreground">
-            {onlySingles ? "Run another employee with Process one employee, or l" : "Next: l"}ock attendance for {monthName} so payable days are final, then process all employees.{onlySingles ? "" : " To pay a single employee now, use Process one employee."}
+            {onlySingles ? "For everyone else: l" : "Next: l"}ock attendance for {monthName} so payable days are final, then process all employees.{onlySingles ? "" : " To pay a single employee now, use Process one employee."}
           </p>
         )}
-        {run.status === "draft" && run.attendance_locked && <p className="mt-3 text-sm text-muted-foreground">Next: process payroll to calculate payable days, allowances and deductions for every active employee{alone.length ? ` (the ${alone.length} run on their own stay as they are)` : ""}.</p>}
+        {run.status === "draft" && run.attendance_locked && <p className="mt-3 text-sm text-muted-foreground">{onlySingles ? "For everyone else: p" : "Next: p"}rocess payroll to calculate payable days, allowances and deductions for every active employee{alone.length ? ` (the ${alone.length} run on their own stay as they are)` : ""}.</p>}
         {run.status === "processed" && alone.length > 0 && (
           <p className="mt-3 text-sm text-muted-foreground">
             {alone.length} employee(s) were run on their own ({aloneList}): Re-process leaves them as they are; use Process one employee to recalculate one.
@@ -811,7 +890,7 @@ export function PayrollRunPage() {
                 <Button onClick={() => download(view)}>
                   <FileDown /> Download PDF
                 </Button>
-                {editable && !sheetMode && can("payroll", "edit") && (
+                {editable && !sheetMode && can("payroll", "edit") && view.status !== "approved" && view.status !== "paid" && (
                   <Button
                     variant="outline"
                     onClick={() => {

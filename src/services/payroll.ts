@@ -36,6 +36,9 @@ export async function unlockAttendance(run: Payroll) {
   return updated;
 }
 
+/** An approved (or paid) payslip is published to the employee and never changes. */
+const isFinal = (p: Pick<Payslip, "status">) => p.status === "approved" || p.status === "paid";
+
 const EXTRA_PREFIX = "X_";
 const isExtra = (l: PayLine) => l.code.startsWith(EXTRA_PREFIX);
 
@@ -370,9 +373,9 @@ export async function processRun(actor: Actor, run: Payroll): Promise<ProcessRes
   const ctx = await loadContext(actor, run);
   const { rows: all } = await db.list("payslips", { filters: [f.eq("payroll_id", run.id)] });
   // Payslips processed on their own (single employee) are left exactly as they are.
-  const alone = all.filter((p) => p.processed_alone);
+  const alone = all.filter((p) => p.processed_alone || isFinal(p));
   const aloneIds = new Set(alone.map((p) => p.employee_id));
-  const existing = all.filter((p) => !p.processed_alone);
+  const existing = all.filter((p) => !p.processed_alone && !isFinal(p));
   const extrasBy = new Map(existing.map((p) => [p.employee_id, [...p.earnings.filter(isExtra), ...p.deductions.filter(isExtra)]]));
   // Salary sheet inputs typed on this run (advance, arrear, production, manual days) survive re-processing.
   const calcBy = new Map(existing.map((p) => [p.employee_id, p.calc ?? null]));
@@ -427,6 +430,7 @@ export async function processEmployee(actor: Actor, run: Payroll, employeeId: st
   }
   const { rows: existing } = await db.list("payslips", { filters: [f.eq("payroll_id", run.id), f.eq("employee_id", e.id)] });
   const prev = existing[0] ?? null;
+  if (prev && isFinal(prev)) throw new DataError(`${e.full_name} (${e.employee_code})'s payslip for ${fmtMonth(run.month, true)} is already approved and can't be recalculated.`);
   const extras = prev ? [...prev.earnings.filter(isExtra), ...prev.deductions.filter(isExtra)] : [];
   const s = computeOne(actor, ctx, e, extras, prev?.calc ?? null);
   if (!s) throw new DataError(`${e.full_name} (${e.employee_code}) has no salary structure. Set one in Payroll → Salary structures first.`);
@@ -440,7 +444,7 @@ export async function processEmployee(actor: Actor, run: Payroll, employeeId: st
 
 /** Manual adjustments on one payslip (incentive, piece-rate production, advance recovery…). */
 export async function adjustPayslip(actor: Actor, run: Payroll, slip: Payslip, earnings: PayLine[], deductions: PayLine[], remarks: string | null) {
-  if (run.status === "approved" || run.status === "paid") throw new DataError("Approved payslips cannot be changed.");
+  if (run.status === "approved" || run.status === "paid" || isFinal(slip)) throw new DataError("Approved payslips cannot be changed.");
   const emp = await db.get("employees", slip.employee_id);
   if (!emp) throw new DataError("Employee not found");
   const ctx = await loadContext(actor, run, emp.id);
@@ -464,7 +468,7 @@ export async function saveSheetInputs(actor: Actor, run: Payroll, changes: { emp
   for (const c of changes) {
     const e = ctx.employees.find((x) => x.id === c.employee_id);
     const slip = slipBy.get(c.employee_id);
-    if (!e || !slip) continue;
+    if (!e || !slip || isFinal(slip)) continue;
     const next = computeSheetSlip(actor, ctx, e, slip.calc, c.patch);
     if (next) await db.update("payslips", slip.id, { ...next, status: slip.status });
   }
@@ -477,17 +481,39 @@ export async function approveRun(actor: Actor, run: Payroll) {
   const bad = errs.filter((p) => p.calc?.error).length;
   if (bad) throw new DataError(`${bad} payslip(s) have errors on the salary sheet (paid days more than the month). Fix them before approving.`);
   const wf = await workflowSettings("payroll");
+  // Payslips approved earlier on their own were announced then.
+  const fresh = errs.filter((p) => !isFinal(p));
   await db.updateWhere("payslips", [f.eq("payroll_id", run.id)], { status: "approved" });
   const updated = await db.update("payroll", run.id, { status: "approved", approved_by: actor.user.id, approved_at: new Date().toISOString() });
-  if (wf.notify_employees !== false) {
-    const [{ rows: slips }, dir] = await Promise.all([db.list("payslips", { filters: [f.eq("payroll_id", run.id)] }), db.rpc<{ id: string; user_id: string | null }[]>("employee_directory")]);
-    const users = new Map(dir.map((d) => [d.id, d.user_id]));
-    await notifyUsers(
-      slips.map((s) => users.get(s.employee_id)),
-      { title: `Payslip for ${fmtMonth(run.month, true)} is ready`, message: "Download it from My Payslips.", type: "success", link: "/me/payslips" },
-    );
-  }
+  if (wf.notify_employees !== false) await notifySlips(run, fresh.map((s) => s.employee_id));
   return updated;
+}
+
+async function notifySlips(run: Payroll, employeeIds: string[]) {
+  if (!employeeIds.length) return;
+  const dir = await db.rpc<{ id: string; user_id: string | null }[]>("employee_directory");
+  const users = new Map(dir.map((d) => [d.id, d.user_id]));
+  await notifyUsers(
+    employeeIds.map((id) => users.get(id)),
+    { title: `Payslip for ${fmtMonth(run.month, true)} is ready`, message: "Download it from My Payslips.", type: "success", link: "/me/payslips" },
+  );
+}
+
+/**
+ * Approve the payslips of employees run on their own (single employee), before the rest of
+ * the month: they are published to those employees and can no longer change. The run stays
+ * open for everyone else; approving the whole month later keeps them as they are.
+ */
+export async function approveSingles(run: Payroll): Promise<{ run: Payroll; approved: number }> {
+  if (run.status === "approved" || run.status === "paid") throw new DataError("This payroll is already approved.");
+  const { rows } = await db.list("payslips", { filters: [f.eq("payroll_id", run.id)] });
+  const todo = rows.filter((p) => p.processed_alone && !isFinal(p));
+  if (!todo.length) throw new DataError("No single-employee payslip is waiting for approval.");
+  if (todo.some((p) => p.calc?.error)) throw new DataError("The payslip has errors on the salary sheet (paid days more than the month). Fix them before approving.");
+  for (const p of todo) await db.update("payslips", p.id, { status: "approved" });
+  const wf = await workflowSettings("payroll");
+  if (wf.notify_employees !== false) await notifySlips(run, todo.map((p) => p.employee_id));
+  return { run: await refreshTotals(run), approved: todo.length };
 }
 
 export async function markPaid(run: Payroll) {
@@ -499,6 +525,8 @@ export async function markPaid(run: Payroll) {
 
 export async function deleteRun(run: Payroll) {
   if (run.status === "approved" || run.status === "paid") throw new DataError("Approved payroll cannot be deleted.");
+  const { rows: final } = await db.list("payslips", { filters: [f.eq("payroll_id", run.id), f.in("status", ["approved", "paid"])] });
+  if (final.length) throw new DataError(`${final.length} payslip(s) of this run are already approved and published, so the run can't be deleted.`);
   if (run.attendance_locked) await unlockAttendance(run);
   await db.updateWhere("expenses", [f.eq("payroll_id", run.id)], { payroll_id: null });
   await db.remove("payroll", run.id);
