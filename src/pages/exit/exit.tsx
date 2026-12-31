@@ -11,6 +11,7 @@ import {
   LogOut,
   PackageCheck,
   Plus,
+  Trash2,
   Undo2,
   UserCheck,
   UserX,
@@ -42,10 +43,13 @@ import { useLookups, type Lookups } from "@/hooks/use-lookups";
 import { ACTIVE_STATUSES, EXIT_STATUSES, EXIT_TYPES, labelOf } from "@/lib/constants";
 import { exportExcel } from "@/lib/excel";
 import { addDays, diffDays, fmtDate, fmtDateTime, fmtMoney, todayISO, toISODate } from "@/lib/format";
-import { downloadLetter, downloadSettlementPdf, exportTablePdf } from "@/lib/pdf";
+import { downloadFnfPdf } from "@/lib/fnf-pdf";
+import { downloadLetter, exportTablePdf } from "@/lib/pdf";
 import {
   cancelExit,
   completeExit,
+  computeFnf,
+  deleteExit,
   hrApproveExit,
   managerApproveExit,
   rejectExit,
@@ -182,34 +186,29 @@ async function downloadExitLetter(kind: "experience" | "relieving", r: ExitReque
   downloadLetter({ company, title, to: name, body, filename: `${title.replace(/\s+/g, "-")}-${e.employee_code}-${toISODate(new Date())}.pdf` });
 }
 
-/** "4 years 3 months" from joining to the last working day. */
-function serviceText(from: string | null | undefined, to: string | null | undefined) {
-  if (!from || !to || to < from) return "—";
-  const [y1, m1, d1] = from.split("-").map(Number);
-  const [y2, m2, d2] = to.split("-").map(Number);
-  let months = (y2 - y1) * 12 + (m2 - m1) - (d2 < d1 ? 1 : 0);
-  if (months < 0) months = 0;
-  const y = Math.floor(months / 12);
-  const m = months % 12;
-  const parts = [y ? `${y} year${y > 1 ? "s" : ""}` : "", m ? `${m} month${m > 1 ? "s" : ""}` : ""].filter(Boolean);
-  return parts.join(" ") || "Less than a month";
-}
-
-/** Full & final settlement statement (PDF). */
+/** Full & final statement (PDF) in the company's F&F sheet format, on the letterhead. */
 async function downloadFnF(r: ExitRequest, s: ExitSettlement, company: Company | null, L: Lookups) {
+  if (!company) throw new Error("Company settings are not loaded yet. Try again.");
   const e = await db.get("employees", r.employee_id);
   if (!e) throw new Error("Employee not found");
   const lwd = r.status === "completed" ? e.date_of_exit ?? lwdOf(r) : lwdOf(r);
+  const { workings } = await computeFnf(r, company);
   const amount = (k: SettlementKey) => Number(s[k]) || 0;
-  downloadSettlementPdf({
-    company,
-    employee: { name: e.full_name, code: e.employee_code, department: L.dept(e.department_id), designation: L.desig(e.designation_id), joined: e.date_of_joining },
-    exit: { type: labelOf(EXIT_TYPES, r.exit_type), resignation_date: r.resignation_date, last_working_day: lwd, reason: r.reason, service: serviceText(e.date_of_joining, lwd) },
-    earnings: SETTLEMENT_FIELDS.filter((x) => !x.deduction).map((x) => [x.label, amount(x.key)]),
-    deductions: SETTLEMENT_FIELDS.filter((x) => x.deduction).map((x) => [x.label, amount(x.key)]),
-    net: Math.round(netOf(s)),
-    note: [s.salary_note, s.leave_note, s.bonus_note].filter(Boolean).join(" ") || null,
-    checklist: r.checklist.map((c) => ({ label: c.label, done: c.done, by: c.by, at: c.at })),
+  await downloadFnfPdf({
+    employee: { code: e.employee_code, name: e.full_name, father: e.father_name, designation: L.desig(e.designation_id), department: L.dept(e.department_id), joined: e.date_of_joining },
+    dates: { making: todayISO(), lwd_as_per_resignation: r.requested_last_day ?? lwd, resigned: r.resignation_date, leaving: lwd },
+    workings,
+    amounts: {
+      pending_salary: amount("pending_salary"),
+      leave_encashment: amount("leave_encashment"),
+      gratuity: amount("gratuity"),
+      bonus: amount("bonus"),
+      other_earnings: amount("other_earnings"),
+      notice_recovery: amount("notice_recovery"),
+      other_deductions: amount("other_deductions"),
+      net_payable: Math.round(netOf(s)),
+    },
+    exit_type: labelOf(EXIT_TYPES, r.exit_type),
     final: r.status === "completed",
     filename: `FnF-Statement-${e.employee_code}-${toISODate(new Date())}.pdf`,
   });
@@ -228,10 +227,39 @@ export function ExitPage() {
   return <ExitAdmin />;
 }
 
+/** Finished exits (completed, cancelled, rejected, withdrawn) can be deleted; a completed one is undone. */
+const deletable = (r: ExitRequest) => ["completed", "cancelled", "rejected", "withdrawn"].includes(r.status);
+
+function useDeleteExit(onDone?: () => void) {
+  const actor = useActor();
+  const confirm = useConfirm();
+  const L = useLookups();
+  const del = useAction((r: ExitRequest) => deleteExit(actor, r), {
+    success: (x) => (x.undone ? "Exit deleted – employee is active again; you can start the exit again" : "Exit request deleted"),
+    onSuccess: () => onDone?.(),
+  });
+  const ask = async (r: ExitRequest) => {
+    const name = L.empName(r.employee_id);
+    const ok = await confirm(
+      r.status === "completed"
+        ? {
+            title: `Delete ${name}'s completed exit?`,
+            description: `The exit is undone so you can do it again: ${name} becomes Active again (exit date cleared, login turned back on), the saved F&F is removed and any payslip paid in it goes back to approved. Start a new exit afterwards.`,
+            destructive: true,
+            confirmText: "Delete & undo exit",
+          }
+        : { title: `Delete this ${r.status} exit request?`, description: `The request for ${name} is removed from the list. Nothing else changes.`, destructive: true, confirmText: "Delete" },
+    );
+    if (ok) del.mutate(r);
+  };
+  return { ask, pending: del.isPending };
+}
+
 function ExitAdmin() {
   const { can } = useAuth();
   const actor = useActor();
   const L = useLookups();
+  const delExit = useDeleteExit();
   const q = useRows("exit_requests", { order: [{ col: "created_at", asc: false }] });
   const [stage, setStage] = useState<StageKey | null>(null);
   const [status, setStatus] = useState("");
@@ -323,6 +351,32 @@ function ExitAdmin() {
     { key: "clear", header: "Clearance", cell: (r) => <ChecklistProgress r={r} />, sort: (r) => r.checklist.filter((c) => c.done).length },
     { key: "status", header: "Status", cell: (r) => <StatusBadge status={r.status} label={labelOf(EXIT_STATUSES, r.status)} />, sort: (r) => r.status },
     { key: "fnf", header: "F&F net", className: "text-right", headerClassName: "text-right", cell: (r) => (r.settlement ? <span className="tabular">{fmtMoney(r.settlement.net_payable)}</span> : <span className="text-muted-foreground">—</span>), sort: (r) => r.settlement?.net_payable ?? -1 },
+    ...(can("exit", "delete")
+      ? [
+          {
+            key: "del",
+            header: <span className="sr-only">Delete</span>,
+            className: "w-12 text-right",
+            cell: (r: ExitRequest) =>
+              deletable(r) ? (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Delete exit request of ${L.empName(r.employee_id)}`}
+                  title={r.status === "completed" ? "Delete (undo the exit)" : "Delete"}
+                  className="text-destructive hover:text-destructive"
+                  disabled={delExit.pending}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    delExit.ask(r);
+                  }}
+                >
+                  <Trash2 />
+                </Button>
+              ) : null,
+          } satisfies Column<ExitRequest>,
+        ]
+      : []),
   ];
 
   return (
@@ -476,6 +530,7 @@ function ExitSheet({ req, onClose }: { req: ExitRequest | null; onClose: () => v
   const returnAssets = useAction((id: string) => returnAllAssets(id), { success: (n) => `${n} asset(s) returned to inventory` });
   const complete = useAction((r: ExitRequest) => completeExit(actor, r), { success: "Exit completed – employee deactivated" });
   const cancel = useAction((v: { r: ExitRequest; reason: string }) => cancelExit(actor, v.r, v.reason), { success: "Exit cancelled – employee is active again" });
+  const delExit = useDeleteExit(onClose);
 
   useEffect(() => {
     if (req) setLwd(req.last_working_day ?? addDays(req.resignation_date, req.notice_period_days));
@@ -559,6 +614,11 @@ function ExitSheet({ req, onClose }: { req: ExitRequest | null; onClose: () => v
                 {canEdit && isOpen(req) && (
                   <Button size="sm" variant="outline" className="mr-8 shrink-0 text-red-600 hover:text-red-700" disabled={busy} onClick={onCancel}>
                     {cancel.isPending ? <Loader2 className="animate-spin" /> : <Ban />} Cancel exit
+                  </Button>
+                )}
+                {can("exit", "delete") && deletable(req) && (
+                  <Button size="sm" variant="outline" className="mr-8 shrink-0 text-red-600 hover:text-red-700" disabled={busy || delExit.pending} onClick={() => delExit.ask(req)}>
+                    {delExit.pending ? <Loader2 className="animate-spin" /> : <Trash2 />} {req.status === "completed" ? "Delete (undo exit)" : "Delete"}
                   </Button>
                 )}
               </div>
