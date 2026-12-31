@@ -753,6 +753,10 @@ export interface ExitSettlement {
   net_payable: number;
   /** How the suggested bonus was worked out (bonus sheet days, rate, advance, paid). */
   bonus_note?: string | null;
+  /** How the suggested leave encashment was worked out (EL register balance × gross ÷ divisor). */
+  leave_note?: string | null;
+  /** How the suggested pending salary was worked out (paid days from attendance, months not in payroll). */
+  salary_note?: string | null;
 }
 
 export interface ExitRequest extends EmployeeRow {

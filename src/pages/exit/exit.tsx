@@ -208,7 +208,7 @@ async function downloadFnF(r: ExitRequest, s: ExitSettlement, company: Company |
     earnings: SETTLEMENT_FIELDS.filter((x) => !x.deduction).map((x) => [x.label, amount(x.key)]),
     deductions: SETTLEMENT_FIELDS.filter((x) => x.deduction).map((x) => [x.label, amount(x.key)]),
     net: Math.round(netOf(s)),
-    note: s.bonus_note,
+    note: [s.salary_note, s.leave_note, s.bonus_note].filter(Boolean).join(" ") || null,
     checklist: r.checklist.map((c) => ({ label: c.label, done: c.done, by: c.by, at: c.at })),
     final: r.status === "completed",
     filename: `FnF-Statement-${e.employee_code}-${toISODate(new Date())}.pdf`,
@@ -437,7 +437,7 @@ function ExitAdmin() {
 /* Detail sheet                                                         */
 /* ------------------------------------------------------------------ */
 
-type SettlementKey = Exclude<keyof ExitSettlement, "bonus_note" | "net_payable">;
+type SettlementKey = Exclude<keyof ExitSettlement, "bonus_note" | "leave_note" | "salary_note" | "net_payable">;
 
 const SETTLEMENT_FIELDS: { key: SettlementKey; label: string; deduction?: boolean }[] = [
   { key: "pending_salary", label: "Pending salary" },
@@ -857,6 +857,8 @@ function SettlementPanel({ req, editable }: { req: ExitRequest; editable: boolea
               <p className={cn("text-2xl font-semibold tabular", net < 0 && "text-red-600")}>{fmtMoney(net)}</p>
             </div>
           </div>
+          {s.salary_note && <p className="rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">{s.salary_note}</p>}
+          {s.leave_note && <p className="rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">{s.leave_note}</p>}
           {s.bonus_note && <p className="rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">{s.bonus_note}</p>}
           <Field label="Exit interview notes">
             <Textarea rows={3} value={interview} disabled={!editable} onChange={(e) => setInterview(e.target.value)} placeholder="Reason for leaving, feedback on manager / role / pay, would rehire…" />

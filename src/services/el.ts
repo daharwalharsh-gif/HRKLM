@@ -22,6 +22,8 @@ import type { Actor } from "./common";
 export interface RegisterFilters {
   departmentId?: string;
   employeeIds?: string[];
+  /** Opening EL by employee id, used when the year has no stored balance (e.g. last year's register balance). */
+  openings?: Record<string, number>;
 }
 
 export interface RegisterEntry {
@@ -131,7 +133,8 @@ export async function loadRegister(company: Company, year: number, filters: Regi
     const elBalance = types.el ? balBy.get(`${e.id}|${types.el.id}`) ?? null : null;
     const clBalance = types.cl ? balBy.get(`${e.id}|${types.cl.id}`) ?? null : null;
     const prev = prevBy.get(e.id);
-    const opening = elBalance ? Number(elBalance.carried_forward) || 0 : prev ? fix(prev.allocated + prev.carried_forward - prev.used) : 0;
+    const given = filters.openings?.[e.id];
+    const opening = elBalance ? Number(elBalance.carried_forward) || 0 : given != null ? fix(given) : prev ? fix(prev.allocated + prev.carried_forward - prev.used) : 0;
     const months = mergeMonths({
       year,
       asOf,
@@ -147,7 +150,7 @@ export async function loadRegister(company: Company, year: number, filters: Regi
     return {
       employee: e,
       opening,
-      openingFrom: (elBalance ? "balance" : prev ? "previous_year" : "none") as RegisterEntry["openingFrom"],
+      openingFrom: (elBalance ? "balance" : given != null || prev ? "previous_year" : "none") as RegisterEntry["openingFrom"],
       encashed: Number(elBalance?.encashed ?? 0) || 0,
       elBalance,
       clBalance,

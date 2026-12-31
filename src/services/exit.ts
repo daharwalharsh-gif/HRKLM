@@ -7,10 +7,12 @@ import { db, f, DataError } from "@/data";
 import type { Company, Employee, ExitRequest, ExitSettlement } from "@/data/types";
 import { summarizeMonth, weeklyOffsFor } from "@/lib/attendance";
 import { computeBonus } from "@/lib/bonus";
-import { EXIT_CHECKLIST } from "@/lib/constants";
-import { addDays, daysInMonth, diffDays, fmtDate, fmtMonth, monthEnd, monthStart, weekday, yearsBetween } from "@/lib/format";
+import { EXIT_CHECKLIST, leavePolicy, payrollMethod, sheetRules } from "@/lib/constants";
+import { addDays, daysInMonth, diffDays, fmtDate, fmtMonth, monthEnd, todayISO, weekday, yearsBetween } from "@/lib/format";
 import { gratuity } from "@/lib/payroll";
+import { divisorFor } from "@/lib/salary-sheet";
 import { fyLabel, fyOf, loadBonusEntry } from "./bonus";
+import { loadRegister } from "./el";
 import { type Actor, notifyEmployee, notifyPermission, workflowSettings } from "./common";
 
 /** An exit in one of these steps is still under way (it can be cancelled). */
@@ -125,6 +127,96 @@ export async function toggleChecklist(actor: Actor, req: ExitRequest, key: strin
 }
 
 /**
+ * Paid days of each month (YYYY-MM) from attendance up to the last working day (and today),
+ * as on the salary sheet: worked days + paid leave + holidays on working days. Months with
+ * no attendance at all are listed in noData.
+ */
+async function attendanceDays(company: Company, emp: Employee, yms: string[], lwd: string) {
+  const days: Record<string, number> = {};
+  const noData: string[] = [];
+  const shift = emp.shift_id ? await db.get("shifts", emp.shift_id) : null;
+  const offs = weeklyOffsFor(shift, company.settings);
+  if (!yms.length) return { days, noData, offs };
+  const from = `${yms[0]}-01`;
+  const [att, hol, leaves, types] = await Promise.all([
+    db.list("attendance", { filters: [f.eq("employee_id", emp.id), f.gte("date", from), f.lte("date", lwd)] }),
+    db.list("holidays", { filters: [f.gte("date", from), f.lte("date", lwd)] }),
+    db.list("leave_requests", { filters: [f.eq("employee_id", emp.id), f.eq("status", "approved"), f.lte("from_date", lwd), f.gte("to_date", from)] }),
+    db.list("leave_types"),
+  ]);
+  const paidType = new Map(types.rows.map((t) => [t.id, t.is_paid]));
+  const paidLeave = new Map(leaves.rows.map((l) => [l.id, paidType.get(l.leave_type_id) ?? true]));
+  const holidays = new Set(hol.rows.map((h) => h.date));
+  const today = todayISO();
+  for (const ym of yms) {
+    const records = att.rows.filter((a) => a.date.startsWith(ym));
+    if (!records.length) {
+      noData.push(ym);
+      continue;
+    }
+    const end = monthEnd(`${ym}-01`);
+    const s = summarizeMonth({
+      month: `${ym}-01`,
+      dateOfJoining: emp.date_of_joining,
+      dateOfExit: lwd,
+      records,
+      holidays,
+      weeklyOffs: offs,
+      paidLeave,
+      asOf: [lwd, end, today].sort()[0],
+      unmarkedAs: company.settings.attendance.unmarked_as ?? "absent",
+      lateMarksPerHalfDay: company.settings.attendance.late_marks_per_half_day,
+    });
+    const workdayHolidays = Object.entries(s.days).filter(([d, st]) => st === "holiday" && !offs.includes(weekday(d))).length;
+    days[ym] = s.present + s.half_days * 0.5 - s.late_cut + s.paid_leave + workdayHolidays;
+  }
+  return { days, noData, offs };
+}
+
+const nextYm = (ym: string) => {
+  const [y, m] = ym.split("-").map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+};
+const rupees = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN");
+
+/**
+ * Salary still due on exit, worked out like the salary sheet: for each month after the last
+ * approved payslip (or from the resignation month) up to the last working day, gross × paid
+ * days from attendance ÷ the month's divisor (working days). A month whose payslip is already
+ * approved is paid through payroll and is not counted again; a month that is only on a draft
+ * payroll run is counted, with a note so it is paid in one place.
+ */
+async function exitPendingSalary(company: Company, emp: Employee, lwd: string, resignedOn: string, gross: number): Promise<{ amount: number; note: string }> {
+  const lastYm = lwd.slice(0, 7);
+  const { rows: slips } = await db.list("payslips", { filters: [f.eq("employee_id", emp.id), f.lte("month", `${lastYm}-01`)], order: [{ col: "month", asc: false }] });
+  const final = slips.find((p) => p.status === "approved" || p.status === "paid");
+  const paidTo = final ? final.month.slice(0, 7) : null;
+  const fromResign = resignedOn.slice(0, 7) < lastYm ? resignedOn.slice(0, 7) : lastYm;
+  let start = paidTo ? nextYm(paidTo) : fromResign;
+  if (start < emp.date_of_joining.slice(0, 7)) start = emp.date_of_joining.slice(0, 7);
+  const inPayroll = paidTo ? ` Salary to ${fmtMonth(`${paidTo}-01`, true)} is paid through payroll (approved payslip), so it is not added here.` : "";
+  if (start > lastYm) return { amount: 0, note: `Pending salary: nothing.${inPayroll}` };
+  const drafts = slips.filter((p) => p.status !== "approved" && p.status !== "paid" && p.month.slice(0, 7) >= start).map((p) => fmtMonth(p.month, true));
+  const yms: string[] = [];
+  for (let m = start; m <= lastYm; m = nextYm(m)) yms.push(m);
+  const { days, noData, offs } = await attendanceDays(company, emp, yms, lwd);
+  const sheet = payrollMethod(company.settings) === "sheet";
+  let amount = 0;
+  const parts: string[] = [];
+  for (const ym of yms) {
+    if (!(ym in days)) continue;
+    const div = sheet ? divisorFor(sheetRules(company.settings), `${ym}-01`, offs) : daysInMonth(`${ym}-01`);
+    const a = div > 0 ? Math.round((gross * days[ym]) / div) : 0;
+    amount += a;
+    parts.push(`${fmtMonth(`${ym}-01`, true)}: ${days[ym]} paid day(s) × gross ${rupees(gross)} ÷ ${div} = ${rupees(a)}`);
+  }
+  let note = `Pending salary (before EPF/ESI): ${parts.length ? parts.join("; ") + "." : "nothing yet."}${inPayroll}`;
+  if (drafts.length) note += ` Note: ${drafts.join(", ")} is also on a payroll run not yet approved — pay it once: here, or approve that payslip and click Recalculate (then it is left out here).`;
+  if (noData.length) note += ` No attendance yet for ${noData.map((ym) => fmtMonth(`${ym}-01`, true)).join(", ")} (to the last working day, ${fmtDate(lwd)}) — click Recalculate once it is in.`;
+  return { amount, note };
+}
+
+/**
  * Bonus due on exit for the financial year of the last working day, worked out like the
  * Bonus sheet: each month's paid days from the bonus register, else that month's payroll.
  * Months up to the last working day that have neither use attendance (to the last working
@@ -137,46 +229,10 @@ export async function exitBonus(company: Company, emp: Employee, lwd: string): P
   const days = { ...entry.days };
   for (const ym of months) if (ym > lastYm) days[ym] = 0;
   const fill = months.filter((ym) => ym <= lastYm && entry.source[ym] === "none" && `${ym}-31` >= emp.date_of_joining);
-  const fromAttendance: string[] = [];
-  const noData: string[] = [];
-  if (fill.length) {
-    const from = `${fill[0]}-01`;
-    const [att, hol, leaves, types, shift] = await Promise.all([
-      db.list("attendance", { filters: [f.eq("employee_id", emp.id), f.gte("date", from), f.lte("date", lwd)] }),
-      db.list("holidays", { filters: [f.gte("date", from), f.lte("date", lwd)] }),
-      db.list("leave_requests", { filters: [f.eq("employee_id", emp.id), f.eq("status", "approved"), f.lte("from_date", lwd), f.gte("to_date", from)] }),
-      db.list("leave_types"),
-      emp.shift_id ? db.get("shifts", emp.shift_id) : Promise.resolve(null),
-    ]);
-    const offs = weeklyOffsFor(shift, company.settings);
-    const paidType = new Map(types.rows.map((t) => [t.id, t.is_paid]));
-    const paidLeave = new Map(leaves.rows.map((l) => [l.id, paidType.get(l.leave_type_id) ?? true]));
-    const holidays = new Set(hol.rows.map((h) => h.date));
-    for (const ym of fill) {
-      const records = att.rows.filter((a) => a.date.startsWith(ym));
-      if (!records.length) {
-        noData.push(ym);
-        continue;
-      }
-      const end = monthEnd(`${ym}-01`);
-      const s = summarizeMonth({
-        month: `${ym}-01`,
-        dateOfJoining: emp.date_of_joining,
-        dateOfExit: lwd,
-        records,
-        holidays,
-        weeklyOffs: offs,
-        paidLeave,
-        asOf: lwd < end ? lwd : end,
-        unmarkedAs: company.settings.attendance.unmarked_as ?? "absent",
-        lateMarksPerHalfDay: company.settings.attendance.late_marks_per_half_day,
-      });
-      // Paid days as on the salary sheet: worked days + paid leave + holidays on working days.
-      const workdayHolidays = Object.entries(s.days).filter(([d, st]) => st === "holiday" && !offs.includes(weekday(d))).length;
-      days[ym] = s.present + s.half_days * 0.5 - s.late_cut + s.paid_leave + workdayHolidays;
-      fromAttendance.push(ym);
-    }
-  }
+  const att = await attendanceDays(company, emp, fill, lwd);
+  const fromAttendance = Object.keys(att.days);
+  const noData = att.noData;
+  Object.assign(days, att.days);
   const reg = entry.reg;
   const r = computeBonus(fy, { cls: entry.cls, days, advance_due: reg?.advance_due ?? 0, paid: reg?.paid ?? 0, first_rate: reg?.first_rate ?? null, revised_rate: reg?.revised_rate ?? null }, rules, weeklyOffs);
   const label = `Bonus FY ${fyLabel(fy)}`;
@@ -191,30 +247,61 @@ export async function exitBonus(company: Company, emp: Employee, lwd: string): P
   return { amount: Math.max(0, r.payable), note };
 }
 
+/**
+ * EL balance on the last working day as the EL register shows it (opening − enjoyed + earned),
+ * paid out at the company rate: monthly gross × days ÷ divisor (26), as on the encashment sheet.
+ * When the LWD's year has no stored opening yet (e.g. LWD early next year), last year's
+ * register balance is carried in.
+ */
+async function exitLeave(company: Company, emp: Employee, lwd: string, gross: number): Promise<{ amount: number; note: string | null }> {
+  const policy = leavePolicy(company.settings);
+  const year = Number(lwd.slice(0, 4));
+  const ids = [emp.id];
+  try {
+    let reg = await loadRegister(company, year, { employeeIds: ids });
+    let row = reg.rows[0];
+    let carried = false;
+    if (!row || row.openingFrom !== "balance") {
+      const prev = (await loadRegister(company, year - 1, { employeeIds: ids })).rows[0];
+      if (prev) {
+        reg = await loadRegister(company, year, { employeeIds: ids, openings: { [emp.id]: prev.el.balance } });
+        row = reg.rows[0] ?? row;
+        carried = true;
+      }
+    }
+    if (!row) return { amount: 0, note: "Leave encashment: not on the EL register." };
+    const days = Math.max(0, row.el.balance);
+    const amount = Math.round((gross * days) / policy.el_encash_divisor);
+    const rs = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN");
+    const from = carried ? ` (${year - 1} balance carried into ${year})` : ` (${year})`;
+    const neg = row.el.balance < 0 ? ` The register shows ${row.el.balance} (negative), so nothing is paid.` : "";
+    return {
+      amount,
+      note: `Leave encashment: ${days} day(s) EL balance on the EL register${from} × gross ${rs(gross)} ÷ ${policy.el_encash_divisor} = ${rs(amount)}.${neg}`,
+    };
+  } catch (e) {
+    return { amount: 0, note: `Leave encashment: EL register could not be read (${(e as Error).message}).` };
+  }
+}
+
 /** Suggested full & final settlement. */
 export async function suggestSettlement(req: ExitRequest, company: Company): Promise<ExitSettlement> {
   const emp = await db.get("employees", req.employee_id);
   const lwd = req.last_working_day ?? req.requested_last_day ?? new Date().toISOString().slice(0, 10);
   const bonus = emp ? await exitBonus(company, emp, lwd) : { amount: 0, note: null };
-  const [{ rows: st }, { rows: bal }, { rows: types }] = await Promise.all([
-    db.list("salary_structures", { filters: [f.eq("employee_id", req.employee_id), f.eq("is_current", true)] }),
-    db.list("leave_balances", { filters: [f.eq("employee_id", req.employee_id), f.eq("year", Number(lwd.slice(0, 4)))] }),
-    db.list("leave_types"),
-  ]);
+  const { rows: st } = await db.list("salary_structures", { filters: [f.eq("employee_id", req.employee_id), f.eq("is_current", true)] });
   const s = st[0];
   const gross = s?.gross_monthly ?? 0;
   const basic = s?.basic ?? 0;
   const dailyGross = gross / daysInMonth(lwd);
-  const workedDays = diffDays(monthStart(lwd), lwd) + 1;
-  const el = types.find((t) => t.code === "EL");
-  const elBal = el ? bal.find((b) => b.leave_type_id === el.id) : null;
-  const elDays = elBal ? Math.max(0, elBal.allocated + elBal.carried_forward - elBal.used) : 0;
+  const leave = emp ? await exitLeave(company, emp, lwd, gross) : { amount: 0, note: null };
+  const pending = emp ? await exitPendingSalary(company, emp, lwd, req.resignation_date, gross) : { amount: 0, note: null };
   const years = emp ? yearsBetween(emp.date_of_joining, lwd) : 0;
   const servedNotice = diffDays(req.resignation_date, lwd);
   const shortfall = Math.max(0, req.notice_period_days - servedNotice);
   const r = {
-    pending_salary: Math.round(dailyGross * workedDays),
-    leave_encashment: Math.round((basic / 26) * elDays),
+    pending_salary: pending.amount,
+    leave_encashment: leave.amount,
     gratuity: emp?.gratuity_eligible || years >= 5 ? gratuity(basic, years) : 0,
     bonus: bonus.amount,
     other_earnings: 0,
@@ -222,6 +309,8 @@ export async function suggestSettlement(req: ExitRequest, company: Company): Pro
     other_deductions: 0,
     net_payable: 0,
     bonus_note: bonus.note,
+    leave_note: leave.note,
+    salary_note: pending.note,
   };
   r.net_payable = r.pending_salary + r.leave_encashment + r.gratuity + r.bonus + r.other_earnings - r.notice_recovery - r.other_deductions;
   return r;
