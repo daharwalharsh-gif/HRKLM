@@ -334,11 +334,14 @@ export function PayrollRunPage() {
 
   const lockA = useAction((r: Payroll) => lockAttendance(r), { success: "Attendance locked for payroll" });
   const unlockA = useAction((r: Payroll) => unlockAttendance(r), { success: "Attendance unlocked" });
-  const processA = useAction((r: Payroll) => processRun(actor, r), { success: (r) => `Payroll processed for ${r.processed} employee(s)`, onSuccess: (r) => setResult(r) });
+  const processA = useAction((r: Payroll) => processRun(actor, r), {
+    success: (r) => `Payroll processed for ${r.processed} employee(s)${r.kept.length ? ` · ${r.kept.length} run on their own left as they are` : ""}`,
+    onSuccess: (r) => setResult(r),
+  });
   const approveA = useAction((r: Payroll) => approveRun(actor, r), { success: "Payroll approved – payslips published to employees" });
   const paidA = useAction((r: Payroll) => markPaid(r), { success: "Payroll marked as paid" });
   const deleteA = useAction((r: Payroll) => deleteRun(r), { success: "Payroll run deleted", onSuccess: () => nav("/payroll") });
-  const oneA = useAction((x: { r: Payroll; id: string }) => processEmployee(actor, x.r, x.id), {
+  const oneA = useAction((x: { r: Payroll; id: string }) => processEmployee(actor, x.r, x.id, { alone: true }), {
     success: (r) => `Payroll processed for ${r.employee.full_name} (${r.employee.employee_code}) · ${fmtNumber(r.slip.payable_days)} paid day(s)`,
     onSuccess: (r) => {
       setOneOpen(false);
@@ -385,6 +388,14 @@ export function PayrollRunPage() {
   const oneHasSlip = !!oneEmp && slips.some((s) => s.employee_id === oneEmp);
   const monthName = fmtMonth(run.month, true);
   const lopTotal = slips.reduce((a, s) => a + Number(s.lop_days || 0), 0);
+  // Payslips run for one employee on their own: processing all employees leaves them as they are.
+  const alone = slips.filter((s) => s.processed_alone);
+  const aloneNames = alone.map((s) => {
+    const e = L.emp(s.employee_id);
+    return e ? `${e.full_name} (${e.employee_code})` : "1 employee";
+  });
+  const aloneList = aloneNames.length > 3 ? `${aloneNames.slice(0, 3).join(", ")} and ${aloneNames.length - 3} more` : aloneNames.join(", ");
+  const onlySingles = run?.status === "draft" && slips.length > 0 && alone.length === slips.length;
 
   const doLock = async () => {
     if (await confirm({ title: `Lock attendance for ${monthName}?`, description: "Attendance records for the month become read-only so payable days can't change while payroll is processed. You can unlock until payroll is approved.", confirmText: "Lock attendance" }))
@@ -394,8 +405,13 @@ export function PayrollRunPage() {
     if (await confirm({ title: "Unlock attendance?", description: "Attendance becomes editable again. Re-process payroll after making corrections.", confirmText: "Unlock" })) unlockA.mutate(run);
   };
   const doProcess = async () => {
-    if (run.status === "processed" && !(await confirm({ title: "Re-process payroll?", description: "Payslips are recalculated from current attendance and salary data. Manual adjustments are kept.", confirmText: "Re-process" }))) return;
-    processA.mutate(run);
+    const keptNote = alone.length ? ` ${alone.length} employee(s) run on their own (${aloneList}) are left as they are — to recalculate one of them use Process one employee.` : "";
+    const ok = await confirm(
+      run.status === "processed"
+        ? { title: "Re-process payroll for all employees?", description: `Payslips are recalculated from current attendance and salary data. Manual adjustments are kept.${keptNote}`, confirmText: "Re-process" }
+        : { title: `Process payroll for all employees · ${monthName}?`, description: `Payslips are made for every active employee of the month.${keptNote}`, confirmText: "Process all employees" },
+    );
+    if (ok) processA.mutate(run);
   };
   const doApprove = async () => {
     if (await confirm({ title: `Approve payroll for ${monthName}?`, description: `${slips.length} payslip(s), net payout ${fmtMoney(run.total_net)}. Payslips will be published to employees and can no longer be edited.`, confirmText: "Approve payroll" }))
@@ -531,6 +547,11 @@ export function PayrollRunPage() {
       cell: (s) => (
         <span className="flex items-center gap-1.5">
           <StatusBadge status={s.status} label={labelOf(PAYROLL_STATUSES, s.status)} />
+          {s.processed_alone && (
+            <span title="Run for this employee on their own: processing all employees leaves this payslip as it is" className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-800 dark:bg-blue-500/15 dark:text-blue-300">
+              Single run
+            </span>
+          )}
           {(s.earnings ?? []).concat(s.deductions ?? []).some((l) => l.code.startsWith("X_")) && (
             <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">Adjusted</span>
           )}
@@ -611,7 +632,7 @@ export function PayrollRunPage() {
             )}
             {editable && can("payroll", "edit") && run.attendance_locked && (
               <ActionButton variant={run.status === "processed" ? "outline" : "default"} onClick={doProcess} disabled={busy}>
-                <Calculator /> {run.status === "processed" ? "Re-process" : "Process payroll"}
+                <Calculator /> {run.status === "processed" ? "Re-process" : "Process all employees"}
               </ActionButton>
             )}
             {run.status === "processed" && can("payroll", "approve") && (
@@ -663,10 +684,26 @@ export function PayrollRunPage() {
 
       <Section className="mb-6" title="Workflow progress" description="Attendance Lock → Fetch Employee Salary → Payable Days → Allowances → Deductions → Approval → Payslip">
         <PayrollPipeline run={run} />
-        {run.status === "draft" && !run.attendance_locked && (
-          <p className="mt-3 text-sm text-muted-foreground">Next: lock attendance for {monthName} so payable days are final, then process payroll. To pay a single employee now, use Process one employee.</p>
+        {onlySingles && (
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 text-sm text-blue-900 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200">
+            <UserCheck className="mt-0.5 size-4 shrink-0" />
+            <span>
+              Payroll has been run for <b>{alone.length} employee(s) only</b>: {aloneList}. Nobody else is processed yet. To run everyone else, lock attendance and then Process all employees —
+              {alone.length === 1 ? " this employee is" : " these employees are"} left as they are.
+            </span>
+          </div>
         )}
-        {run.status === "draft" && run.attendance_locked && <p className="mt-3 text-sm text-muted-foreground">Next: process payroll to calculate payable days, allowances and deductions for every active employee.</p>}
+        {run.status === "draft" && !run.attendance_locked && (
+          <p className="mt-3 text-sm text-muted-foreground">
+            {onlySingles ? "Run another employee with Process one employee, or l" : "Next: l"}ock attendance for {monthName} so payable days are final, then process all employees.{onlySingles ? "" : " To pay a single employee now, use Process one employee."}
+          </p>
+        )}
+        {run.status === "draft" && run.attendance_locked && <p className="mt-3 text-sm text-muted-foreground">Next: process payroll to calculate payable days, allowances and deductions for every active employee{alone.length ? ` (the ${alone.length} run on their own stay as they are)` : ""}.</p>}
+        {run.status === "processed" && alone.length > 0 && (
+          <p className="mt-3 text-sm text-muted-foreground">
+            {alone.length} employee(s) were run on their own ({aloneList}): Re-process leaves them as they are; use Process one employee to recalculate one.
+          </p>
+        )}
         {run.status === "processed" && (
           <p className="mt-3 text-sm text-muted-foreground">
             {sheetMode ? "Check the salary sheet (days, production, advance, arrear), then approve to publish payslips." : "Review payslips, add manual adjustments (piece-rate, incentives, recoveries) and approve to publish payslips."}
@@ -832,6 +869,12 @@ export function PayrollRunPage() {
               {result?.processed} payslip(s) calculated for {monthName}. Net payout {fmtMoney(result?.run.total_net)}.
             </DialogDescription>
           </DialogHeader>
+          {result && result.kept.length > 0 && (
+            <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200">
+              {result.kept.length} employee(s) run on their own earlier were left as they are: {result.kept.slice(0, 5).join(", ")}
+              {result.kept.length > 5 ? ` and ${result.kept.length - 5} more` : ""}.
+            </p>
+          )}
           {result && result.skipped.length > 0 ? (
             <div className="space-y-2">
               <p className="text-sm font-medium text-amber-700 dark:text-amber-400">{result.skipped.length} employee(s) skipped</p>

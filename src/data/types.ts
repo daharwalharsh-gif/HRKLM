@@ -588,6 +588,8 @@ export interface Payslip extends EmployeeRow {
   remarks: string | null;
   /** Salary-sheet calculation details (null for the standard engine and older payslips). */
   calc?: PayslipCalc | null;
+  /** Processed on its own (single employee): processing all employees leaves this payslip as it is. */
+  processed_alone?: boolean | null;
 }
 
 /* ------------------------------------------------------------------ */

@@ -358,6 +358,8 @@ export interface ProcessResult {
   run: Payroll;
   processed: number;
   skipped: { name: string; reason: string }[];
+  /** Employees processed on their own earlier: their payslips were left as they are. */
+  kept: string[];
 }
 
 export async function processRun(actor: Actor, run: Payroll): Promise<ProcessResult> {
@@ -366,7 +368,11 @@ export async function processRun(actor: Actor, run: Payroll): Promise<ProcessRes
   if (wf.require_attendance_lock !== false && !run.attendance_locked) throw new DataError("Lock attendance for the month before processing payroll.");
 
   const ctx = await loadContext(actor, run);
-  const { rows: existing } = await db.list("payslips", { filters: [f.eq("payroll_id", run.id)] });
+  const { rows: all } = await db.list("payslips", { filters: [f.eq("payroll_id", run.id)] });
+  // Payslips processed on their own (single employee) are left exactly as they are.
+  const alone = all.filter((p) => p.processed_alone);
+  const aloneIds = new Set(alone.map((p) => p.employee_id));
+  const existing = all.filter((p) => !p.processed_alone);
   const extrasBy = new Map(existing.map((p) => [p.employee_id, [...p.earnings.filter(isExtra), ...p.deductions.filter(isExtra)]]));
   // Salary sheet inputs typed on this run (advance, arrear, production, manual days) survive re-processing.
   const calcBy = new Map(existing.map((p) => [p.employee_id, p.calc ?? null]));
@@ -374,19 +380,26 @@ export async function processRun(actor: Actor, run: Payroll): Promise<ProcessRes
   const skipped: ProcessResult["skipped"] = [];
   const slips: Partial<Payslip>[] = [];
   for (const e of ctx.employees) {
+    if (aloneIds.has(e.id)) continue;
     const s = computeOne(actor, ctx, e, extrasBy.get(e.id) ?? [], calcBy.get(e.id));
     if (!s) skipped.push({ name: `${e.full_name} (${e.employee_code})`, reason: "No salary structure" });
-    else slips.push(s);
+    else slips.push({ ...s, processed_alone: false });
   }
-  if (existing.length) await db.removeWhere("payslips", [f.eq("payroll_id", run.id)]);
+  const oldIds = existing.map((p) => p.id);
+  for (let i = 0; i < oldIds.length; i += 200) await db.removeWhere("payslips", [f.eq("payroll_id", run.id), f.in("id", oldIds.slice(i, i + 200))]);
   for (let i = 0; i < slips.length; i += 100) await db.insert("payslips", slips.slice(i, i + 100), { returning: false });
+  const empBy = new Map(ctx.employees.map((e) => [e.id, e]));
+  const kept = alone.map((p) => {
+    const e = empBy.get(p.employee_id);
+    return e ? `${e.full_name} (${e.employee_code})` : "1 employee";
+  });
 
   // Link reimbursed expenses to this run
   for (const [empId, r] of ctx.reimbursements) if (slips.some((s) => s.employee_id === empId)) for (const id of r.ids) await db.update("expenses", id, { payroll_id: run.id });
 
   await db.update("payroll", run.id, { status: "processed", processed_at: new Date().toISOString() });
   const updated = await refreshTotals(run);
-  return { run: updated, processed: slips.length, skipped };
+  return { run: updated, processed: slips.length, skipped, kept };
 }
 
 export interface ProcessOneResult {
@@ -400,8 +413,10 @@ export interface ProcessOneResult {
  * their payslip is calculated (or recalculated) from current attendance and salary and the
  * other payslips are left as they are. The run keeps its status, so approving the month still
  * needs the full Lock → Process. The paid days reach that month of the bonus sheet.
+ * With `alone` (HR ran payroll for this one employee) the payslip is marked so that processing
+ * all employees later leaves it as it is; without it the mark stays as it was.
  */
-export async function processEmployee(actor: Actor, run: Payroll, employeeId: string): Promise<ProcessOneResult> {
+export async function processEmployee(actor: Actor, run: Payroll, employeeId: string, opts: { alone?: boolean } = {}): Promise<ProcessOneResult> {
   if (run.status === "approved" || run.status === "paid") throw new DataError("Approved payroll cannot be re-processed.");
   const ctx = await loadContext(actor, run, employeeId);
   const e = ctx.employees[0];
@@ -415,7 +430,8 @@ export async function processEmployee(actor: Actor, run: Payroll, employeeId: st
   const extras = prev ? [...prev.earnings.filter(isExtra), ...prev.deductions.filter(isExtra)] : [];
   const s = computeOne(actor, ctx, e, extras, prev?.calc ?? null);
   if (!s) throw new DataError(`${e.full_name} (${e.employee_code}) has no salary structure. Set one in Payroll → Salary structures first.`);
-  const slip = prev ? await db.update("payslips", prev.id, { ...s, status: prev.status }) : (await db.insert("payslips", [s]))[0];
+  const processed_alone = opts.alone ? true : !!prev?.processed_alone;
+  const slip = prev ? await db.update("payslips", prev.id, { ...s, status: prev.status, processed_alone }) : (await db.insert("payslips", [{ ...s, processed_alone }]))[0];
   const r = ctx.reimbursements.get(e.id);
   if (r) for (const id of r.ids) await db.update("expenses", id, { payroll_id: run.id });
   const updated = await refreshTotals(run);

@@ -628,13 +628,14 @@ export function PayrollPage() {
     async (x: { month: string; scope: "all" | "one"; emp: string | null }) => {
       let run = runs.find((r) => r.month.slice(0, 7) === x.month) ?? (await createRun(`${x.month}-01`));
       if (x.scope === "one") {
-        const r = await processEmployee(actor, run, x.emp!);
+        const r = await processEmployee(actor, run, x.emp!, { alone: true });
         return { run: r.run, text: `Payroll processed for ${r.employee.full_name} (${r.employee.employee_code}) · ${fmtNumber(r.slip.payable_days)} paid day(s)` };
       }
       if (!run.attendance_locked) run = await lockAttendance(run);
       const r = await processRun(actor, run);
       const skipped = r.skipped.length ? ` · ${r.skipped.length} skipped (no salary structure)` : "";
-      return { run: r.run, text: `Payroll processed for ${r.processed} employee(s) · ${fmtMonth(r.run.month, true)}${skipped}` };
+      const kept = r.kept.length ? ` · ${r.kept.length} already processed on their own, left as they are` : "";
+      return { run: r.run, text: `Payroll processed for ${r.processed} employee(s) · ${fmtMonth(r.run.month, true)}${skipped}${kept}` };
     },
     {
       success: (r) => r.text,
@@ -847,12 +848,19 @@ export function PayrollPage() {
               {monthClosed ? (
                 <p className="-mt-2 text-xs text-destructive">{fmtMonth(`${month}-01`, true)} payroll is already {monthRun!.status}.</p>
               ) : monthRun ? (
-                <p className="-mt-2 text-xs text-muted-foreground">{fmtMonth(`${month}-01`, true)} already has a payroll run: it is used.</p>
+                <p className="-mt-2 text-xs text-muted-foreground">
+                  {fmtMonth(`${month}-01`, true)} already has a payroll run: it is used.
+                  {monthRun.status === "draft" && monthRun.employee_count > 0 && (
+                    <span className="mt-1 block text-blue-800 dark:text-blue-300">
+                      {fmtNumber(monthRun.employee_count)} employee(s) already run on their own: {scope === "all" ? "All employees leaves them as they are and processes everyone else." : "only the employee you pick is processed."}
+                    </span>
+                  )}
+                </p>
               ) : null}
               <div role="radiogroup" aria-label="Run payroll for" className="grid grid-cols-2 gap-3">
                 {([
                   ["all", Users, "All employees", "Locks the month's attendance and processes everyone"],
-                  ["one", UserRound, "Single employee", "Pick one employee; attendance stays open"],
+                  ["one", UserRound, "Single employee", "Only this employee is processed; attendance stays open"],
                 ] as const).map(([v, I, label, hint]) => (
                   <button
                     key={v}
