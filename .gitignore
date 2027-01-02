@@ -26,6 +26,9 @@ supabase/.temp/
 # Hostinger server bundle (built on deploy)
 server-dist/
 
+# OnTime sync bundle (npm run build:ontime)
+ontime-dist/
+
 # Local deploy archives
 .deploy/
 

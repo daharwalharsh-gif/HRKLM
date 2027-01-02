@@ -13,6 +13,7 @@
     "test:sql": "node scripts/validate-migrations.mjs",
     "test:e2e": "playwright test",
     "build:server": "esbuild server/index.ts --bundle --platform=node --target=node20 --format=esm --outfile=server-dist/index.mjs --external:express --external:mysql2 --external:compression --tsconfig=tsconfig.server.json --sourcemap --log-level=warning",
+    "build:ontime": "esbuild tools/ontime-sync/sync.ts --bundle --platform=node --target=node20 --format=esm --outfile=ontime-dist/ontime-sync.mjs --tsconfig=tools/ontime-sync/tsconfig.json --log-level=warning",
     "build:hostinger": "vite build --mode api && npm run build:server",
     "start": "node server-dist/index.mjs"
   },

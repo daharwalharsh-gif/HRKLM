@@ -22,7 +22,7 @@ import { useLookups } from "@/hooks/use-lookups";
 import { MISSED_PUNCH_LABEL, missedPunch, summarizeMonth, weeklyOffsFor, type MonthSummary } from "@/lib/attendance";
 import { ATTENDANCE_CODES, ATTENDANCE_STATUSES, labelOf } from "@/lib/constants";
 import { exportExcel, readExcel } from "@/lib/excel";
-import { eachDay, fmtDate, fmtMinutes, fmtMonth, monthEnd, parseISODate, todayISO, weekday } from "@/lib/format";
+import { addDays, eachDay, fmtDate, fmtDateTime, fmtMinutes, fmtMonth, monthEnd, parseISODate, todayISO, weekday } from "@/lib/format";
 import { formatEmployeeCode, parseDate } from "@/lib/import-map";
 import { exportTablePdf } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
@@ -66,9 +66,12 @@ export function AttendancePage() {
         title="Attendance Management"
         description="Daily register, monthly summary, daily & weekly reports, imports and raw records — locked months feed payroll."
         actions={
-          <Button variant="outline" onClick={() => setTab("holidays")}>
-            <PartyPopper /> Holiday calendar
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <OnTimeSyncStatus />
+            <Button variant="outline" onClick={() => setTab("holidays")}>
+              <PartyPopper /> Holiday calendar
+            </Button>
+          </div>
         }
       />
       <Tabs value={tab} onValueChange={setTab}>
@@ -88,6 +91,32 @@ export function AttendancePage() {
         <TabsContent value="holidays"><HolidayCalendar /></TabsContent>
       </Tabs>
     </div>
+  );
+}
+
+/**
+ * The OnTime sync (tools/ontime-sync, on the office laptop) writes "biometric" attendance every
+ * night from the OnTime backup: show how far it has got, amber when it has stopped.
+ */
+function OnTimeSyncStatus() {
+  const biometric = [f.eq("source", "biometric")];
+  const lastDay = useRows("attendance", { filters: biometric, order: [{ col: "date", asc: false }], limit: 1 });
+  const lastRun = useRows("attendance", { filters: biometric, order: [{ col: "updated_at", asc: false }], limit: 1 });
+  const day = lastDay.rows[0];
+  if (!day) return null;
+  const synced = lastRun.rows[0]?.updated_at ?? day.updated_at;
+  const stale = day.date < addDays(todayISO(), -3);
+  return (
+    <span
+      title={`Attendance comes from the OnTime biometric software every night (backup at 8 PM). ${stale ? "No new data for a few days: check that the OnTime laptop is on and its backup reaches Google Drive." : ""}`}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs",
+        stale ? "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300" : "text-muted-foreground",
+      )}
+    >
+      <Fingerprint className="size-3.5" /> OnTime: data till {fmtDate(day.date)}
+      {synced && <> · synced {fmtDateTime(synced)}</>}
+    </span>
   );
 }
 
