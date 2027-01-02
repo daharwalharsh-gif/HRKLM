@@ -44,7 +44,8 @@ import { ACTIVE_STATUSES, EXIT_STATUSES, EXIT_TYPES, labelOf } from "@/lib/const
 import { exportExcel } from "@/lib/excel";
 import { addDays, diffDays, fmtDate, fmtDateTime, fmtMoney, todayISO, toISODate } from "@/lib/format";
 import { downloadFnfPdf } from "@/lib/fnf-pdf";
-import { downloadLetter, exportTablePdf } from "@/lib/pdf";
+import { FIRM, downloadLetterheadLetter } from "@/lib/letterhead";
+import { exportTablePdf } from "@/lib/pdf";
 import {
   cancelExit,
   completeExit,
@@ -163,7 +164,8 @@ function pronouns(e: Employee) {
   return { title: "", subj: "They", poss: "their", obj: "them", has: "have" };
 }
 
-async function downloadExitLetter(kind: "experience" | "relieving", r: ExitRequest, company: Company | null, L: Lookups) {
+/** Experience / relieving letter on the K.L. Mahajan & Sons letterhead. */
+async function downloadExitLetter(kind: "experience" | "relieving", r: ExitRequest, L: Lookups) {
   const e = await db.get("employees", r.employee_id);
   if (!e) throw new Error("Employee not found");
   const p = pronouns(e);
@@ -174,16 +176,23 @@ async function downloadExitLetter(kind: "experience" | "relieving", r: ExitReque
   const body =
     kind === "experience"
       ? [
-          `This is to certify that ${name} (Employee ID ${e.employee_code}) was employed with ${company?.name ?? "the company"} as ${desig} in the ${dept} department from ${fmtDate(e.date_of_joining, "long")} to ${last}.`,
+          `This is to certify that ${name} (Employee ID ${e.employee_code}) was employed with ${FIRM} as ${desig} in the ${dept} department from ${fmtDate(e.date_of_joining, "long")} to ${last}.`,
           `During ${p.poss} tenure, ${p.subj.toLowerCase()} discharged ${p.poss} duties sincerely and diligently. We found ${p.obj} hardworking and honest.`,
           `We wish ${p.obj} every success in future endeavours.`,
         ]
       : [
-          `This is to confirm that ${name} (Employee ID ${e.employee_code}), ${desig}, ${dept}, has been relieved from the services of ${company?.name ?? "the company"} with effect from the close of business on ${last}, consequent to ${p.poss} ${labelOf(EXIT_TYPES, r.exit_type).toLowerCase()} dated ${fmtDate(r.resignation_date, "long")}.`,
+          `This is to confirm that ${name} (Employee ID ${e.employee_code}), ${desig}, ${dept}, has been relieved from the services of ${FIRM} with effect from the close of business on ${last}, consequent to ${p.poss} ${labelOf(EXIT_TYPES, r.exit_type).toLowerCase()} dated ${fmtDate(r.resignation_date, "long")}.`,
           `${p.subj} ${p.has} completed all exit formalities, including work handover and clearance of company assets and dues.`,
         ];
   const title = kind === "experience" ? "Experience Letter" : "Relieving Letter";
-  downloadLetter({ company, title, to: name, body, filename: `${title.replace(/\s+/g, "-")}-${e.employee_code}-${toISODate(new Date())}.pdf` });
+  await downloadLetterheadLetter({
+    title,
+    ref: `KLM/HR/${kind === "experience" ? "EXP" : "REL"}/${e.employee_code}/${todayISO().slice(0, 4)}`,
+    date: fmtDate(todayISO(), "long"),
+    to: kind === "experience" ? ["TO WHOMSOEVER IT MAY CONCERN"] : ["To,", name, `Employee ID: ${e.employee_code}`, `${desig}, ${dept}`],
+    body,
+    filename: `${title.replace(/\s+/g, "-")}-${e.employee_code}-${toISODate(new Date())}.pdf`,
+  });
 }
 
 /** Full & final statement (PDF) in the company's F&F sheet format, on the letterhead. */
@@ -585,7 +594,7 @@ function ExitSheet({ req, onClose }: { req: ExitRequest | null; onClose: () => v
     if (!req) return;
     setLetterBusy(kind);
     try {
-      await downloadExitLetter(kind, req, company, L);
+      await downloadExitLetter(kind, req, L);
       toast.success(`${kind === "experience" ? "Experience" : "Relieving"} letter downloaded`);
     } catch (e) {
       toast.error((e as Error).message);

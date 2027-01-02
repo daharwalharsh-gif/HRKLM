@@ -7,102 +7,13 @@
  */
 import { jsPDF } from "jspdf";
 import autoTable, { type CellDef, type RowInput } from "jspdf-autotable";
-import footerLogosUrl from "@/assets/letterhead/footer-logos.png";
-import logoSvg from "@/assets/letterhead/invincible-gold.svg?raw";
 import type { FnfWorkings } from "./fnf";
 import { sheetMonth } from "./fnf";
 import { amountInWords, fmtDate } from "./format";
+import { CONTENT_BOTTOM, CONTENT_TOP, drawLetterhead, FIRM, GREY, INK, loadLetterhead, PAGE_W, RED, type LetterheadArt, type RGB } from "./letterhead";
 
-type RGB = [number, number, number];
-const RED: RGB = [237, 31, 36];
-const GREY: RGB = [120, 118, 119];
-const INK: RGB = [20, 20, 20];
 const BAND: RGB = [238, 238, 238];
 const BLUE_BAND: RGB = [221, 231, 243];
-
-/* ------------------------------------------------------------------ */
-/* Letterhead                                                          */
-/* ------------------------------------------------------------------ */
-
-const PAGE_W = 210;
-/** The firm on the letterhead; the statement is signed for it. */
-const FIRM = "K.L. Mahajan & Sons";
-/** Content runs between the letterhead's header and its footer logos (mm). */
-const CONTENT_TOP = 26;
-const CONTENT_BOTTOM = 234;
-const FOOTER_LOGOS = { x: 15, y: 237, w: 60 };
-
-interface Art {
-  logo: string;
-  logoRatio: number;
-  footer: string;
-  footerRatio: number;
-}
-let art: Promise<Art> | null = null;
-
-async function loadImage(src: string) {
-  const img = new Image();
-  img.src = src;
-  await img.decode();
-  return img;
-}
-
-function toPng(img: HTMLImageElement, w: number, h: number) {
-  const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
-  c.getContext("2d")!.drawImage(img, 0, 0, w, h);
-  return c.toDataURL("image/png");
-}
-
-/** The gold INVINCIBLE logo (vector, drawn sharp) and the footer certification logos. */
-function loadArt(): Promise<Art> {
-  art ??= (async () => {
-    const vb = (/viewBox="([^"]+)"/.exec(logoSvg)?.[1] ?? "0 0 257.5 44").trim().split(/\s+/).map(Number);
-    const logoRatio = vb[3] / vb[2];
-    const W = 1200;
-    const H = Math.round(W * logoRatio);
-    const svg = logoSvg.replace("<svg ", `<svg width="${W}" height="${H}" `);
-    const logo = toPng(await loadImage("data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg)), W, H);
-    const f = await loadImage(footerLogosUrl);
-    return { logo, logoRatio, footer: toPng(f, f.naturalWidth, f.naturalHeight), footerRatio: f.naturalHeight / f.naturalWidth };
-  })();
-  art.catch(() => (art = null));
-  return art;
-}
-
-/** Draws the letterhead once on the current page (images are embedded once and reused). */
-function drawLetterhead(doc: jsPDF, a: Art) {
-  const page = doc.getCurrentPageInfo().pageNumber;
-  const done = ((doc as unknown as { __letterhead?: Set<number> }).__letterhead ??= new Set<number>());
-  if (done.has(page)) return;
-  done.add(page);
-  // Header: logo left; firm name, rule and line of business right.
-  doc.addImage(a.logo, "PNG", 8, 8, 76, 76 * a.logoRatio, "klm-logo", "FAST");
-  doc.setFont("times", "bolditalic");
-  doc.setFontSize(19);
-  doc.setTextColor(...RED);
-  doc.text(FIRM, 201, 12.2, { align: "right" });
-  doc.setDrawColor(...RED);
-  doc.setLineWidth(0.35);
-  doc.line(86, 14.6, 203, 14.6);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.6);
-  doc.setTextColor(...GREY);
-  doc.text("Manufacturer & Exporter of Finest Quality Combat Equipment & Apparels", 201, 19.2, { align: "right" });
-  // Footer: certification logos, then the correspondence address.
-  doc.addImage(a.footer, "PNG", FOOTER_LOGOS.x, FOOTER_LOGOS.y, FOOTER_LOGOS.w, FOOTER_LOGOS.w * a.footerRatio, "klm-footer", "FAST");
-  doc.setDrawColor(40, 40, 40);
-  doc.setLineWidth(0.5);
-  doc.line(12, 270.5, 80, 270.5);
-  doc.line(130, 270.5, 197, 270.5);
-  doc.setFontSize(6.8);
-  doc.setTextColor(70, 70, 70);
-  doc.text("Correspondence Address", PAGE_W / 2, 271.4, { align: "center" });
-  doc.text("Office/Factory : 521 Achronda Road, Gagol Road, Partapur, Meerut - 250103 E-mail :", PAGE_W / 2, 276, { align: "center" });
-  doc.text("info@klmahajan.com                    Web : www.klmahajan.com; www.invincible.in", PAGE_W / 2, 280.2, { align: "center" });
-  doc.setTextColor(...INK);
-}
 
 /* ------------------------------------------------------------------ */
 /* Text drawn by the browser (Hindi needs real text shaping)           */
@@ -162,7 +73,7 @@ const amt = (n: number | null | undefined, styles: Cell["styles"] = {}) => c(num
 const section = (content: string, fill: RGB = BLUE_BAND): Cell => c(content, 6, { fontStyle: "bold", halign: "center", fillColor: fill });
 
 export async function buildFnfPdf(i: FnfPdfInput): Promise<jsPDF> {
-  const a = await loadArt();
+  const a = await loadLetterhead();
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const w = i.workings;
   const e = i.employee;
@@ -243,7 +154,7 @@ export async function buildFnfPdf(i: FnfPdfInput): Promise<jsPDF> {
 }
 
 /** Page 2: the workings behind the statement, as on the right side of the F&F sheet. */
-function workingsPage(doc: jsPDF, a: Art, i: FnfPdfInput) {
+function workingsPage(doc: jsPDF, a: LetterheadArt, i: FnfPdfInput) {
   const w = i.workings;
   const e = i.employee;
   doc.addPage();
